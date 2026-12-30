@@ -47,5 +47,8 @@ def main(argv=None) -> int:
     init.add_argument("--dry-run", action="store_true", help="Inspect without creating the directory")
     init.set_defaults(handler=_init)
 
+    from . import contracts
+
+    contracts.add_cli(commands)
     args = parser.parse_args(argv)
     return args.handler(args)

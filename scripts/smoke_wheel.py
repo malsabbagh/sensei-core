@@ -72,6 +72,14 @@ def smoke(base):
     check(python, "-I", "-B", "-c",
           "import sensei_core, sys; assert sensei_core.__file__.startswith(sys.prefix)",
           cwd=empty, env=env)
+    check(python, "-I", "-B", "-c", """
+from importlib.resources import files
+from sensei_core.contracts import negotiate, validate
+vectors = files("sensei_core.contracts").joinpath("vectors")
+assert validate(vectors.joinpath("success.json").read_bytes())["status"] == "ok"
+assert validate(vectors.joinpath("refusal.json").read_bytes())["status"] == "unsupported"
+assert negotiate(1, required=["envelope.v1"])["status"] == "ok"
+""", cwd=empty, env=env)
     print("Reproducible offline wheel and isolated CLI passed")
 
 
