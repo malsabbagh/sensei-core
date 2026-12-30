@@ -1,0 +1,80 @@
+"""Build twice, compare bytes, then exercise a clean install outside the checkout."""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def check(*command, cwd, env):
+    return subprocess.run(command, cwd=cwd, env=env, check=True, text=True,
+                          stdout=subprocess.PIPE).stdout
+
+
+def build(base, env):
+    project = base / "project"
+    shutil.copytree(ROOT / "src" / "sensei_core", project / "src" / "sensei_core",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    for name in ("pyproject.toml", "README.md"):
+        shutil.copyfile(ROOT / name, project / name)
+    check(sys.executable, "-I", "-B", "-c",
+          "from setuptools.build_meta import build_wheel; build_wheel('dist')",
+          cwd=project, env=env)
+    wheel, = (project / "dist").glob("*.whl")
+    with zipfile.ZipFile(wheel) as archive:
+        for entry in archive.namelist():
+            path = Path(entry)
+            if path.is_absolute() or ".." in path.parts:
+                raise RuntimeError("Unexpected wheel path")
+            if path.parts[0] == "sensei_core":
+                if path.suffix not in {".py", ".json"}:
+                    raise RuntimeError("Unexpected package data")
+            elif not path.parts[0].endswith(".dist-info"):
+                raise RuntimeError("Unexpected wheel member")
+            data = archive.read(entry)
+            for location in (ROOT, base, Path.home()):
+                if len(str(location)) > 1 and os.fsencode(location) in data:
+                    raise RuntimeError("Local path in wheel")
+    return wheel
+
+
+def smoke(base):
+    if base.is_relative_to(ROOT):
+        raise RuntimeError("Choose a temporary directory outside the checkout")
+    env = dict(PATH=os.environ["PATH"], HOME=str(base), PYTHONDONTWRITEBYTECODE="1",
+               SOURCE_DATE_EPOCH="1704067200", UV_OFFLINE="1", UV_NO_CACHE="1")
+    wheel = build(base / "first", env)
+    if wheel.read_bytes() != build(base / "second", env).read_bytes():
+        raise RuntimeError("Non-reproducible wheel")
+    python = base / "isolated" / "bin" / "python"
+    check(sys.executable, "-I", "-m", "venv", "--without-pip", python.parents[1],
+          cwd=base, env=env)
+    check("uv", "pip", "install", "--no-index", "--no-deps", "--python", python,
+          wheel, cwd=base, env=env)
+    empty = base / "operator"
+    empty.mkdir()
+
+    def cli(*args):
+        return check(python.with_name("sensei-core"), *args, cwd=empty, env=env)
+
+    print(cli("--version").strip())
+    cli("--help")
+    print(cli("doctor", "--json").strip())
+    if os.name == "posix":
+        cli("init", "--dry-run", "--root", empty / "state")
+    if list(empty.iterdir()):
+        raise RuntimeError("Read-only command modified operator directory")
+    check(python, "-I", "-B", "-c",
+          "import sensei_core, sys; assert sensei_core.__file__.startswith(sys.prefix)",
+          cwd=empty, env=env)
+    print("Reproducible offline wheel and isolated CLI passed")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as temporary:
+        smoke(Path(temporary).resolve())
