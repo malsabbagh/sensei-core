@@ -9,6 +9,9 @@ from . import __version__
 
 
 class Parser(argparse.ArgumentParser):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, allow_abbrev=False, **kwargs)
+
     def error(self, message):
         self.exit(2, "Invalid arguments. See sensei-core --help.\n")
 
@@ -47,8 +50,9 @@ def main(argv=None) -> int:
     init.add_argument("--dry-run", action="store_true", help="Inspect without creating the directory")
     init.set_defaults(handler=_init)
 
-    from . import contracts
+    from . import config, contracts
 
     contracts.add_cli(commands)
+    config.add_cli(commands)
     args = parser.parse_args(argv)
     return args.handler(args)

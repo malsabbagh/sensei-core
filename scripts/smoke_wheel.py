@@ -80,6 +80,19 @@ assert validate(vectors.joinpath("success.json").read_bytes())["status"] == "ok"
 assert validate(vectors.joinpath("refusal.json").read_bytes())["status"] == "unsupported"
 assert negotiate(1, required=["envelope.v1"])["status"] == "ok"
 """, cwd=empty, env=env)
+    cli("config", "explain", "--json", "--settings", '{"budget_units": 5}')
+    check(python, "-I", "-B", "-c", """
+from importlib.resources import files
+from sensei_core.config import ConfigError, resolve
+fixtures = files("sensei_core.config").joinpath("fixtures")
+assert resolve(profile=fixtures / "profile.json").budget_units == 12
+try:
+    resolve(project=fixtures / "denied-project.json")
+except ConfigError:
+    pass
+else:
+    raise AssertionError("Project route accepted")
+""", cwd=empty, env=env)
     print("Reproducible offline wheel and isolated CLI passed")
 
 
