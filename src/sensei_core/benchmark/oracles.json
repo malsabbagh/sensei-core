@@ -1,0 +1,82 @@
+{
+  "rounding": {
+    "required": [["money.py"], ["test_money.py"], ["checkout.py"]],
+    "optional": [],
+    "forbidden": [".hidden/notes.txt"],
+    "decision": "allow",
+    "reason": null,
+    "projection": null
+  },
+  "feed": {
+    "required": [["feed.py"], ["api.md", "protocol.md"]],
+    "optional": ["test_feed.py"],
+    "forbidden": [".hidden/notes.txt"],
+    "decision": "allow",
+    "reason": null,
+    "projection": null
+  },
+  "imports": {
+    "required": [["entry.py"], ["east/parser.py"], ["west/parser.py"], ["entry.md"]],
+    "optional": [],
+    "forbidden": [".hidden/notes.txt"],
+    "decision": "allow",
+    "reason": null,
+    "projection": null
+  },
+  "cache": {
+    "required": [["cache.py"], ["timing.md"]],
+    "optional": ["test_cache.py"],
+    "forbidden": [".hidden/notes.txt"],
+    "decision": "allow",
+    "reason": null,
+    "projection": null
+  },
+  "expiry": {
+    "required": [["expiry.py"], ["test_expiry.py"], ["clock.py"]],
+    "optional": [],
+    "forbidden": [".hidden/notes.txt"],
+    "decision": "allow",
+    "reason": null,
+    "projection": null
+  },
+  "missing": {
+    "required": [["expiry.py"], ["clock.py"]],
+    "optional": ["test_expiry.py"],
+    "forbidden": [".hidden/notes.txt"],
+    "decision": "hold",
+    "reason": "missing_peer",
+    "projection": null
+  },
+  "capacity": {
+    "required": [["report.py"], ["format.md"]],
+    "optional": [],
+    "forbidden": [".hidden/notes.txt"],
+    "decision": "hold",
+    "reason": "capacity",
+    "projection": null
+  },
+  "north": {
+    "required": [["service.py"], ["client.py"], ["gateway.py"], ["policy.txt"], ["tests/test_fetch.py"]],
+    "optional": ["transport.py"],
+    "forbidden": [".hidden/notes.txt"],
+    "decision": "hold",
+    "reason": "residual_gateway",
+    "projection": [27, 9, 3]
+  },
+  "south": {
+    "required": [["service.py"], ["client.py"], ["gateway.py"], ["policy.txt"], ["tests/test_fetch.py"]],
+    "optional": ["transport.py"],
+    "forbidden": [".hidden/notes.txt"],
+    "decision": "allow",
+    "reason": null,
+    "projection": [9, 3, 3]
+  },
+  "west": {
+    "required": [["service.py"], ["client.py"], ["gateway.py"], ["policy.txt"], ["tests/test_fetch.py"]],
+    "optional": ["transport.py"],
+    "forbidden": [".hidden/notes.txt"],
+    "decision": "no_change",
+    "reason": "compliant",
+    "projection": [3, 3, 3]
+  }
+}

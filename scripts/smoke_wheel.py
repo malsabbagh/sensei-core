@@ -103,6 +103,13 @@ report = assess({"password": "synthetic"})
 validate_report(report)
 assert report["action"] == "mask"
 """, cwd=empty, env=env)
+    check(python, "-I", "-B", "-c", """
+from importlib.resources import files
+from sensei_core.benchmark import run
+assert files("sensei_core.benchmark").joinpath("report.schema.json").is_file()
+report = run(split="all")
+assert report["passed"] and len(report["cases"]) == 10
+""", cwd=empty, env=env)
     print("Reproducible offline wheel and isolated CLI passed")
 
 
