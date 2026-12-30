@@ -93,6 +93,16 @@ except ConfigError:
 else:
     raise AssertionError("Project route accepted")
 """, cwd=empty, env=env)
+    check(python, "-I", "-B", "-c", """
+from importlib.resources import files
+from sensei_core.privacy import assess, cases, validate_report
+assert len(cases()) == 23
+for name in ("report.schema.json", "policy.schema.json"):
+    assert files("sensei_core.privacy").joinpath(name).is_file()
+report = assess({"password": "synthetic"})
+validate_report(report)
+assert report["action"] == "mask"
+""", cwd=empty, env=env)
     print("Reproducible offline wheel and isolated CLI passed")
 
 

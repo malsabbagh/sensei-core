@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "overrides"],
+  "properties": {
+    "version": {"const":"sensei.privacy/1"},
+    "overrides": {
+      "type":"object",
+      "additionalProperties":false,
+      "properties": {
+        "name":{"$ref":"#/$defs/pseudonymize"},
+        "address":{"$ref":"#/$defs/mask"},
+        "email":{"$ref":"#/$defs/pseudonymize"},
+        "phone":{"$ref":"#/$defs/pseudonymize"},
+        "identifier":{"$ref":"#/$defs/mask"},
+        "access_token":{"$ref":"#/$defs/mask"},
+        "private_key":{"const":"block"},
+        "structured_secret":{"$ref":"#/$defs/mask"},
+        "proprietary":{"const":"block"},
+        "restricted_path":{"const":"block"}
+      }
+    }
+  },
+  "$defs": {
+    "pseudonymize": {"enum":["pseudonymize","mask","block"]},
+    "mask": {"enum":["mask","block"]}
+  }
+}
