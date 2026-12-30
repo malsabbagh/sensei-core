@@ -31,14 +31,25 @@ class Contracts(unittest.TestCase):
     def test_packaged_examples_and_schema(self):
         schema = json.loads(ROOT.joinpath("envelope-v1.schema.json").read_bytes())
         self.assertEqual(set(schema["required"]), set(json.loads(vector())))
-        self.assertEqual(validate(vector()), {
-            "status": "ok", "identity": GOLDEN, "enabled": ["envelope.v1"],
-            "unavailable_optional": 1,
-        })
-        self.assertEqual(validate(vector("refusal")), {
-            "status": "unsupported", "reason": "required_feature",
-        })
-        self.assertEqual(json.loads(vector("refusal")), json.loads(encode(json.loads(vector("refusal")))))
+        self.assertEqual(
+            validate(vector()),
+            {
+                "status": "ok",
+                "identity": GOLDEN,
+                "enabled": ["envelope.v1"],
+                "unavailable_optional": 1,
+            },
+        )
+        self.assertEqual(
+            validate(vector("refusal")),
+            {
+                "status": "unsupported",
+                "reason": "required_feature",
+            },
+        )
+        self.assertEqual(
+            json.loads(vector("refusal")), json.loads(encode(json.loads(vector("refusal"))))
+        )
 
     def test_reordering_and_identity(self):
         record = json.loads(vector())
@@ -73,9 +84,14 @@ class Contracts(unittest.TestCase):
         for major in (None, False, True, 0, "1", 1.0):
             self.assertEqual(negotiate(major, required=[])["status"], "invalid")
         self.assertEqual(negotiate(2, required=[])["status"], "unsupported")
-        self.assertEqual(negotiate(1, required=[], optional=["preview.v2"]), {
-            "status": "ok", "enabled": [], "unavailable_optional": 1,
-        })
+        self.assertEqual(
+            negotiate(1, required=[], optional=["preview.v2"]),
+            {
+                "status": "ok",
+                "enabled": [],
+                "unavailable_optional": 1,
+            },
+        )
         self.assertEqual(negotiate(1, required=["preview.v2"])["status"], "unsupported")
         self.assertEqual(validate(vector(), require=["preview.v2"])["status"], "unsupported")
         for required in ("envelope.v1", [1], ["x", "x"], [["x"]], None, ["x"] * 33):
@@ -96,9 +112,20 @@ class Contracts(unittest.TestCase):
         self.assertEqual(validate(exact)["status"], "ok")
         nested_duplicate = vector().replace(b'"major":', b'"major": 1, "major":')
         for raw in (
-            nested_duplicate, exact + b" ", "é" * MAX_BYTES, b"\xff", b"[", b"[" * 20_000,
-            vector().replace(b'"minor": 0', b'"minor": 0.0'), b"NaN", b"true",
-            vector() + vector(), b"{}", {}, None, "\ud800",
+            nested_duplicate,
+            exact + b" ",
+            "é" * MAX_BYTES,
+            b"\xff",
+            b"[",
+            b"[" * 20_000,
+            vector().replace(b'"minor": 0', b'"minor": 0.0'),
+            b"NaN",
+            b"true",
+            vector() + vector(),
+            b"{}",
+            {},
+            None,
+            "\ud800",
         ):
             self.assertEqual(validate(raw)["status"], "invalid")
 
@@ -144,10 +171,14 @@ class Contracts(unittest.TestCase):
         ):
             result = subprocess.run(
                 [sys.executable, "-B", "-m", "sensei_core", "validate", "--json", *args],
-                input=raw, capture_output=True, timeout=10,
+                input=raw,
+                check=False,
+                capture_output=True,
+                timeout=10,
             )
             expected = (
-                validate(raw, require=require) if require is not None
+                validate(raw, require=require)
+                if require is not None
                 else {"status": "invalid", "reason": "unreadable"}
             )
             self.assertEqual(result.stderr, b"")

@@ -31,9 +31,15 @@ class Settings(unittest.TestCase):
     def cli(self, *args, environment=None):
         result = subprocess.run(
             [sys.executable, "-B", "-m", "sensei_core", "config", "explain", "--json", *args],
-            capture_output=True, text=True, cwd=self.base, timeout=10,
-            env={**{k: v for k, v in os.environ.items() if k != "SENSEI_CORE_SETTINGS"},
-                 **(environment or {})},
+            check=False,
+            capture_output=True,
+            text=True,
+            cwd=self.base,
+            timeout=10,
+            env={
+                **{k: v for k, v in os.environ.items() if k != "SENSEI_CORE_SETTINGS"},
+                **(environment or {}),
+            },
         )
         for canary in (CANARY, str(self.base)):
             self.assertNotIn(canary, result.stdout + result.stderr)
@@ -50,7 +56,12 @@ class Settings(unittest.TestCase):
         self.write(self.profile, provider="first", state_root="local")
         self.write(self.project, state_root="relative")
         env = {"SENSEI_CORE_SETTINGS": '{"provider":"second","state_root":"env"}'}
-        args = dict(profile=self.profile, project=self.project, trust_project=True, base=self.base)
+        args = {
+            "profile": self.profile,
+            "project": self.project,
+            "trust_project": True,
+            "base": self.base,
+        }
         self.assertEqual(resolve(profile=self.profile).state_root, self.profile.parent / "local")
         self.assertEqual(resolve(**args).state_root, self.base / "relative")
         plan = resolve(**args, environment=env, invocation={"provider": "third"})
@@ -59,19 +70,36 @@ class Settings(unittest.TestCase):
         self.assertEqual(plan.explain()["sources"]["state_root"], ["environment"])
 
     def test_grants_are_intersections(self):
-        self.write(self.profile, read_roots=["../src", "../tests"], budget_units=12,
-                   privacy="strict", allow_network=True)
-        self.write(self.project, read_roots=["src/lib", "unrelated"], budget_units=99,
-                   privacy="standard", allow_network=True)
-        native = dict(budget_units=5, allow_network=False, read_roots=["src"])
-        plan = resolve(profile=self.profile, project=self.project, native=native,
-                       invocation={"budget_units": 9, "allow_network": True}, base=self.base)
+        self.write(
+            self.profile,
+            read_roots=["../src", "../tests"],
+            budget_units=12,
+            privacy="strict",
+            allow_network=True,
+        )
+        self.write(
+            self.project,
+            read_roots=["src/lib", "unrelated"],
+            budget_units=99,
+            privacy="standard",
+            allow_network=True,
+        )
+        native = {"budget_units": 5, "allow_network": False, "read_roots": ["src"]}
+        plan = resolve(
+            profile=self.profile,
+            project=self.project,
+            native=native,
+            invocation={"budget_units": 9, "allow_network": True},
+            base=self.base,
+        )
         self.assertEqual(plan.read_roots, (self.base / "src/lib",))
         self.assertEqual(plan.budget_units, 5)
         self.assertEqual(plan.privacy, "strict")
         self.assertFalse(plan.allow_network)
-        self.assertEqual(plan.explain()["sources"]["budget_units"],
-                         ["profile", "project", "invocation", "native"])
+        self.assertEqual(
+            plan.explain()["sources"]["budget_units"],
+            ["profile", "project", "invocation", "native"],
+        )
         self.assertEqual(resolve(native=native, invocation={"read_roots": ["src2"]}).read_roots, ())
         self.assertEqual(resolve(native=native, invocation={"read_roots": []}).read_roots, ())
 
@@ -82,26 +110,47 @@ class Settings(unittest.TestCase):
             self.assertEqual(plan.explain()["effective"], resolve().explain()["effective"])
             for key in ("provider", "endpoint_ref", "credential_ref"):
                 with self.assertRaisesRegex(ConfigError, "project_authority"):
-                    resolve(project=self.write(self.project, **{key: "override"}), trust_project=trusted)
+                    resolve(
+                        project=self.write(self.project, **{key: "override"}), trust_project=trusted
+                    )
             self.write(self.project, read_roots=["."], budget_units=20, allow_network=True)
         with self.assertRaisesRegex(ConfigError, "project_authority"):
             resolve(project=self.write(self.project, state_root="state"))
 
+    def test_caps_do_not_opt_an_operator_in(self):
+        caps = {"allow_network": True, "budget_units": 15, "read_roots": ["."]}
+        self.write(self.project, **caps)
+        defaults = resolve().explain()["effective"]
+        for project in (None, self.project):
+            self.assertEqual(resolve(project=project, native=caps).explain()["effective"], defaults)
+        self.assertTrue(resolve(native=caps, invocation=caps).allow_network)
+
     def test_provider_binding(self):
         for key in ("endpoint_ref", "credential_ref"):
             with self.assertRaisesRegex(ConfigError, "provider_conflict"):
-                resolve(profile=self.write(self.profile, provider="p", **{key: "local"}),
-                        invocation={"provider": "q"})
+                resolve(
+                    profile=self.write(self.profile, provider="p", **{key: "local"}),
+                    invocation={"provider": "q"},
+                )
             with self.assertRaisesRegex(ConfigError, "missing_provider"):
                 resolve(invocation={key: "orphan"})
 
     def test_validation_precedes_effects(self):
         invalid = [
-            {"unknown": CANARY}, {"state_root": ""}, {"read_roots": [" "]},
-            {"read_roots": ["."] * 65}, {"read_roots": "."}, {"budget_units": -1},
-            {"budget_units": True}, {"budget_units": 1.5}, {"allow_network": 1},
-            {"privacy": "off"}, {"provider": "path/with/slashes"},
-            {"credential_ref": "inline:value"}, {"state_root": "\udfff"}, None,
+            {"unknown": CANARY},
+            {"state_root": ""},
+            {"read_roots": [" "]},
+            {"read_roots": ["."] * 65},
+            {"read_roots": "."},
+            {"budget_units": -1},
+            {"budget_units": True},
+            {"budget_units": 1.5},
+            {"allow_network": 1},
+            {"privacy": "off"},
+            {"provider": "path/with/slashes"},
+            {"credential_ref": "inline:value"},
+            {"state_root": "\udfff"},
+            None,
         ]
         with patch("socket.socket") as network, patch("os.mkdir") as writes:
             for settings in invalid:
@@ -124,18 +173,24 @@ class Settings(unittest.TestCase):
         self.assertEqual(old.explain(), before)
         with self.assertRaises(FrozenInstanceError):
             old.provider = "replacement"
-        self.assertEqual(resolve(invocation={"read_roots": ["b", "a", "a/c"]}).explain(),
-                         resolve(invocation={"read_roots": ["a", "b"]}).explain())
+        self.assertEqual(
+            resolve(invocation={"read_roots": ["b", "a", "a/c"]}).explain(),
+            resolve(invocation={"read_roots": ["a", "b"]}).explain(),
+        )
 
     def test_cli_and_redacted_fingerprint(self):
         self.write(self.profile, state_root="internal", provider=CANARY, credential_ref=CANARY)
-        env = {"SENSEI_CORE_SETTINGS": json.dumps({"endpoint_ref": CANARY, "budget_units": 5}),
-               "UNRELATED_SECRET": CANARY}
+        env = {
+            "SENSEI_CORE_SETTINGS": json.dumps({"endpoint_ref": CANARY, "budget_units": 5}),
+            "UNRELATED_SECRET": CANARY,
+        }
         args = {"profile": self.profile, "environment": env, "invocation": {"budget_units": 1}}
         with self.assertNoLogs():
             plan = resolve(**args)
         self.assertNotIn(CANARY, repr(plan))
-        result = self.cli("--profile", self.profile, "--settings", '{"budget_units":1}', environment=env)
+        result = self.cli(
+            "--profile", self.profile, "--settings", '{"budget_units":1}', environment=env
+        )
         self.assertEqual(result.returncode, 0)
         self.assertEqual(json.loads(result.stdout), plan.explain())
         env["UNRELATED_SECRET"] = "rotated"

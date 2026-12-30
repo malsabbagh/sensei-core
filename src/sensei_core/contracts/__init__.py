@@ -106,8 +106,10 @@ def validate(raw, *, require=()):
             if len(raw) > MAX_BYTES:
                 return _result("invalid", "size")
         obj = json.loads(
-            raw.decode("utf-8"), object_pairs_hook=_object,
-            parse_float=_reject_number, parse_constant=_reject_number,
+            raw.decode("utf-8"),
+            object_pairs_hook=_object,
+            parse_float=_reject_number,
+            parse_constant=_reject_number,
         )
     except (ValueError, RecursionError):
         return _result("invalid", "encoding")
@@ -121,11 +123,15 @@ def validate(raw, *, require=()):
         return _result("invalid", "shape")
 
     features = obj["features"]
-    if not all(_ordered_unique(sequence) for sequence in (
-        features["required"], features["optional"],
-        [tree["role"] for tree in obj["repository"]["trees"]],
-        [item["id"] for item in obj["payload"]["items"]],
-    )):
+    if not all(
+        _ordered_unique(sequence)
+        for sequence in (
+            features["required"],
+            features["optional"],
+            [tree["role"] for tree in obj["repository"]["trees"]],
+            [item["id"] for item in obj["payload"]["items"]],
+        )
+    ):
         return _result("invalid", "ordering")
     agreement = negotiate(major, **features)
     if agreement["status"] != "ok":
@@ -140,11 +146,7 @@ def validate(raw, *, require=()):
         return _result("invalid", "integrity")
     if obj["policy"]["decision"] == "deny" or obj["redaction"] == "blocked":
         return _result("policy_denied", "restricted")
-    if (
-        obj["redaction"] != "passed"
-        or obj["coverage"] != "complete"
-        or not obj["payload"]["items"]
-    ):
+    if obj["redaction"] != "passed" or obj["coverage"] != "complete" or not obj["payload"]["items"]:
         return _result("missing_evidence", "incomplete")
     return {**agreement, "identity": identity}
 

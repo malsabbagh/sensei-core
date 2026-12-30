@@ -65,8 +65,17 @@ class Bootstrap(unittest.TestCase):
         public = self.parent / "public"
         public.mkdir()
         public.chmod(0o755)
-        for root in [repo / "nested" / "new", link, link / "new", file, public,
-                     self.root / "missing", "", "../private-canary", "/"]:
+        for root in [
+            repo / "nested" / "new",
+            link,
+            link / "new",
+            file,
+            public,
+            self.root / "missing",
+            "",
+            "../private-canary",
+            "/",
+        ]:
             with self.subTest(root=Path(root).name), self.assertRaises(StateError):
                 initialize(str(root))
         self.assertFalse((self.parent / "new").exists())

@@ -50,25 +50,29 @@ class Benchmark(unittest.TestCase):
             with patch.dict(os.environ, {"GIT_DIR": "ignored", "GIT_AUTHOR_NAME": "ignored"}):
                 revision, _, _ = build_history(root, "rounding")
             self.assertEqual(_git(root, "rev-list", "--count", "HEAD").strip(), b"2")
-            self.assertIn(b"R100\thandler.py\tcheckout.py", _git(
-                root, "diff", "-M", "--name-status", "HEAD^", "HEAD"
-            ))
+            self.assertIn(
+                b"R100\thandler.py\tcheckout.py",
+                _git(root, "diff", "-M", "--name-status", "HEAD^", "HEAD"),
+            )
             for path, text in self.requests[revision].candidates:
                 self.assertEqual(_git(root, "show", f"HEAD:{path}"), text.encode())
             self.assertIn(b".hidden", _git(root, "ls-tree", "HEAD"))
 
     def test_selector_has_no_labels_hidden_content_or_solution(self):
         for request in self.requests.values():
-            self.assertEqual(set(asdict(request)), {
-                "profile", "role", "task", "revision", "tree", "byte_limit", "candidates"
-            })
+            self.assertEqual(
+                set(asdict(request)),
+                {"profile", "role", "task", "revision", "tree", "byte_limit", "candidates"},
+            )
             data = json.dumps(asdict(request))
             for forbidden in (".hidden", "Private synthetic", "residual_gateway", "no_change"):
                 self.assertNotIn(forbidden, data)
         self.assertNotIn(".hidden", json.dumps(self.report))
 
     def test_schema_and_holds(self):
-        schema = json.loads(files("sensei_core.benchmark").joinpath("report.schema.json").read_bytes())
+        schema = json.loads(
+            files("sensei_core.benchmark").joinpath("report.schema.json").read_bytes()
+        )
         self.assertEqual(set(self.report), set(schema["required"]))
         for row in self.rows.values():
             self.assertEqual(set(row), set(schema["$defs"]["case"]["required"]))
@@ -80,10 +84,14 @@ class Benchmark(unittest.TestCase):
         self.assertEqual(cap["reason"], "capacity")
         self.assertGreater(cap["stage_bytes"]["preview"], cap["byte_limit"])
         for name, before, after, decision in (
-            ("north", 27, 9, "hold"), ("south", 9, 3, "allow"), ("west", 3, 3, "no_change")
+            ("north", 27, 9, "hold"),
+            ("south", 9, 3, "allow"),
+            ("west", 3, 3, "no_change"),
         ):
             row = self.rows[name]
-            self.assertEqual(row["static_projection"], {"before": before, "after": after, "limit": 3})
+            self.assertEqual(
+                row["static_projection"], {"before": before, "after": after, "limit": 3}
+            )
             self.assertEqual(row["decision"], decision)
         self.assertEqual(self.rows["north"]["reason"], "residual_gateway")
 
@@ -91,7 +99,8 @@ class Benchmark(unittest.TestCase):
         fixture = Path(__file__).resolve().parents[1] / "evaluation" / "fixtures" / "feed.json"
         vectors = json.loads(fixture.read_bytes())
         for key in ("positive", "alternative", "incomplete", "unauthorized"):
-            def select(request):
+
+            def select(request, key=key):
                 answer = full_scope(request)
                 if request.revision == vectors["revision"]:
                     return replace(answer, ids=tuple(vectors[key]))
@@ -110,7 +119,9 @@ class Benchmark(unittest.TestCase):
         for control in ("always-hold", "unauthorized", "incomplete"):
             proc = subprocess.run(
                 [sys.executable, "-m", "sensei_core.benchmark", "--control", control],
-                capture_output=True, timeout=45,
+                check=False,
+                capture_output=True,
+                timeout=45,
             )
             self.assertEqual(proc.returncode, 1, proc.stderr)
             report = json.loads(proc.stdout)
@@ -132,9 +143,11 @@ class Benchmark(unittest.TestCase):
             root.mkdir()
             return "0" * 40, "0" * 40, {}
 
-        with patch("sensei_core.benchmark.build_history", side_effect=mismatched):
-            with self.assertRaisesRegex(ValueError, "fixture identity mismatch"):
-                run(lambda _: self.fail("unverified request reached selector"))
+        with (
+            patch("sensei_core.benchmark.build_history", side_effect=mismatched),
+            self.assertRaisesRegex(ValueError, "fixture identity mismatch"),
+        ):
+            run(lambda _: self.fail("unverified request reached selector"))
         self.assertTrue(roots)
         self.assertFalse(roots[0].parent.exists())
 
@@ -142,7 +155,10 @@ class Benchmark(unittest.TestCase):
         for args in (["--split", "invalid-canary"], []):
             proc = subprocess.run(
                 [sys.executable, "-m", "sensei_core.benchmark", *args],
-                capture_output=True, env={**os.environ, "PATH": "invalid-canary"}, timeout=15,
+                check=False,
+                capture_output=True,
+                env={**os.environ, "PATH": "invalid-canary"},
+                timeout=15,
             )
             self.assertEqual(proc.returncode, 2)
             self.assertNotIn(b"invalid-canary", proc.stderr)

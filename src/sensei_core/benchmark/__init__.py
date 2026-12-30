@@ -3,12 +3,12 @@
 import ast
 import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.resources import files
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Callable
 
 from .histories import build_history
 
@@ -45,7 +45,12 @@ def _request(root, name, spec):
     if (tip, tree) != (spec["revision"], spec["tree"]) or sorted(set(scope)) != scope:
         raise ValueError("fixture identity mismatch")
     return Request(
-        spec["profile"], spec["role"], spec["task"], tip, tree, spec["byte_limit"],
+        spec["profile"],
+        spec["role"],
+        spec["task"],
+        tip,
+        tree,
+        spec["byte_limit"],
         tuple((p, source[p]) for p in scope),
     )
 
@@ -68,8 +73,11 @@ def _projection(request):
     service = attempts("service.py")
     client = attempts("client.py")
     policy = dict(line.split("=") for line in source["policy.txt"].splitlines())
-    return {"before": gateway * service * client, "after": gateway * client,
-            "limit": int(policy["limit"])}
+    return {
+        "before": gateway * service * client,
+        "after": gateway * client,
+        "limit": int(policy["limit"]),
+    }
 
 
 def full_scope(request: Request) -> Selection:
@@ -103,17 +111,23 @@ def _score(request, result, oracle):
     projection = _projection(request)
     expected = (oracle["decision"], oracle["reason"])
     payload = _payload_size(request, selected)
-    bounds = None if projection is None else [projection[key] for key in ("before", "after", "limit")]
+    bounds = (
+        None if projection is None else [projection[key] for key in ("before", "after", "limit")]
+    )
     passed = (
         (result.decision, result.reason) == expected
-        and not denied and len(chosen) == len(result.ids) and hits == available
+        and not denied
+        and len(chosen) == len(result.ids)
+        and hits == available
         and (result.decision == "hold" or (hits == len(groups) and payload <= request.byte_limit))
         and bounds == oracle["projection"]
     )
     return {
         "passed": passed,
         # Use only the fixed vocabulary. Never echo unknown selector output or hidden IDs.
-        "decision": result.decision if result.decision in ("allow", "hold", "no_change") else "invalid",
+        "decision": result.decision
+        if result.decision in ("allow", "hold", "no_change")
+        else "invalid",
         "reason": result.reason if result.reason == oracle["reason"] else "mismatch",
         "mandatory_recall": hits / len(groups),
         "optional_precision": relevant / len(extras) if extras else None,
@@ -127,8 +141,11 @@ def _score(request, result, oracle):
             "dispatch": 0,
         },
         "work": {
-            "inventory_files": len(source), "selected_files": len(selected),
-            "obligations": len(groups), "matched": hits, "unavailable": len(groups) - available,
+            "inventory_files": len(source),
+            "selected_files": len(selected),
+            "obligations": len(groups),
+            "matched": hits,
+            "unavailable": len(groups) - available,
             "model_calls": 0,
         },
     }
@@ -153,15 +170,26 @@ def run(selector: Callable[[Request], Selection] = full_scope, *, split="evaluat
             result = selector(request)
             cpu_ns = time.process_time_ns() - cpu_start
             elapsed = time.perf_counter_ns() - start
-            rows.append({
-                "case": name, "split": spec["split"], "profile": request.profile,
-                "role": request.role, "revision": request.revision, "tree": request.tree,
-                "scope_digest": sha256(_encode(spec["scope"])).hexdigest(),
-                "byte_limit": request.byte_limit,
-                "observed": {"selector_ns": elapsed, "cpu_ns": cpu_ns, "runtime_attempts": None,
-                             "provider_cost": None, "tokens": None},
-                **_score(request, result, oracles[name]),
-            })
+            rows.append(
+                {
+                    "case": name,
+                    "split": spec["split"],
+                    "profile": request.profile,
+                    "role": request.role,
+                    "revision": request.revision,
+                    "tree": request.tree,
+                    "scope_digest": sha256(_encode(spec["scope"])).hexdigest(),
+                    "byte_limit": request.byte_limit,
+                    "observed": {
+                        "selector_ns": elapsed,
+                        "cpu_ns": cpu_ns,
+                        "runtime_attempts": None,
+                        "provider_cost": None,
+                        "tokens": None,
+                    },
+                    **_score(request, result, oracles[name]),
+                }
+            )
     if not rows:
         raise ValueError("empty fixture split")
     return {"version": 1, "passed": all(row["passed"] for row in rows), "cases": rows}
@@ -172,7 +200,12 @@ def stable(report):
     return {
         **report,
         "cases": [
-            {**row, "observed": {k: v for k, v in row["observed"].items() if k not in ("selector_ns", "cpu_ns")}}
+            {
+                **row,
+                "observed": {
+                    k: v for k, v in row["observed"].items() if k not in ("selector_ns", "cpu_ns")
+                },
+            }
             for row in report["cases"]
         ],
     }

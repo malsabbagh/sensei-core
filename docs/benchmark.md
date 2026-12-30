@@ -64,9 +64,11 @@ baseline with a selector that omits the logging near-match.
 from dataclasses import replace
 from sensei_core.benchmark import full_scope, run, stable
 
+
 def select(request):
     baseline = full_scope(request)
     return replace(baseline, ids=tuple(p for p in baseline.ids if p != "logging_notes.md"))
+
 
 report = run(select)
 assert report["passed"]

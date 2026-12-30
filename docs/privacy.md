@@ -34,8 +34,7 @@ from sensei_core.privacy import assess, validate_report
 policy = {"version": "sensei.privacy/1", "overrides": {"email": "mask"}}
 report = assess({"email": "demo@example.org"}, policy=policy)
 validate_report(report)
-assert report == {"version": "sensei.privacy-report/1",
-                  "action": "mask", "categories": ["email"]}
+assert report == {"version": "sensei.privacy-report/1", "action": "mask", "categories": ["email"]}
 assert assess({"text": "ok"}, native_action="block")["action"] == "block"
 ```
 

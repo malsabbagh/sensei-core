@@ -84,11 +84,14 @@ pins are 40 copies of `1` and `2`, respectively. Starting with that object as
 import hashlib
 import json
 
+
 def digest(value):
     return hashlib.sha256(value.encode("ascii")).hexdigest()
 
+
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
 
 record.pop("identity", None)
 record["scope_digest"] = digest("synthetic-scope")

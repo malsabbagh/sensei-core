@@ -39,7 +39,8 @@ reviewed file and location, and recheck both before using any resolved path.
 | `allow_network` | Boolean conjunction. Any false wins. |
 | `privacy` | Strict wins over standard. No opt-out. |
 
-Project scope, network and budget values cannot grant anything on their own.
+Project suggestions and native ceilings cannot grant scope, network access or
+budget without an explicit operator setting.
 The library also accepts the product's native restrictions as a final layer.
 A plan describes limits only. The product must independently enforce its
 permissions, revalidate paths at use, authorize a route and check budgets.
@@ -51,8 +52,10 @@ Only the product can look up a reference. Core reads no credential variables.
 ```python
 from sensei_core.config import resolve
 
-admitted = resolve(invocation={"read_roots": ["lib"], "budget_units": 8},
-                   native={"budget_units": 2, "allow_network": False})
+admitted = resolve(
+    invocation={"read_roots": ["lib"], "budget_units": 8},
+    native={"budget_units": 2, "allow_network": False},
+)
 assert admitted.budget_units == 2
 public_record = admitted.explain()
 ```

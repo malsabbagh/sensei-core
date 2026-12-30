@@ -67,7 +67,9 @@ def _changes(name):
                 "cache.py": "def index(keys):\n    return [keys.index(k) for k in keys]\n",
                 "timing.md": "Build a linear index and preserve the first position of repeated keys.\n",
                 "cache_ui.py": "def index(keys):\n    return sorted(keys)\n",
-            }, {"test_cache.py": "from cache import index\ndef test_keys():\n    assert index([1,2,1]) == [0,1,0]\n"}
+            }, {
+                "test_cache.py": "from cache import index\ndef test_keys():\n    assert index([1,2,1]) == [0,1,0]\n"
+            }
         case "expiry" | "missing":
             before = {
                 "expiry.py": "from clock import now\ndef expired(t):\n    return t <= now()\n",
@@ -98,11 +100,20 @@ def snapshots(name):
 
 def _git(root, *args, payload=None):
     # Ignore user templates, hooks, global settings and inherited repository overrides.
-    env = {"PATH": os.environ.get("PATH", os.defpath), "GIT_CONFIG_NOSYSTEM": "1",
-           "GIT_CONFIG_GLOBAL": os.devnull, "LC_ALL": "C"}
+    env = {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "LC_ALL": "C",
+    }
     return subprocess.run(
-        ["git", *args], cwd=root, env=env, input=payload, capture_output=True,
-        timeout=15, check=True,
+        ["git", *args],
+        cwd=root,
+        env=env,
+        input=payload,
+        capture_output=True,
+        timeout=15,
+        check=True,
     ).stdout
 
 
@@ -113,10 +124,12 @@ def build_history(root: Path, name: str):
     _git(root, "init", "--quiet", "--bare", "--template=", "--object-format=sha1", "-b", "main")
     stream = bytearray()
     for i, files in enumerate(versions):
-        stream.extend((
-            f"commit refs/heads/main\ncommitter Fixture <fixture@example.invalid> {1700000000+i} +0000\n"
-            f"data 2\nv{i}\ndeleteall\n"
-        ).encode())
+        stream.extend(
+            (
+                f"commit refs/heads/main\ncommitter Fixture <fixture@example.invalid> {1700000000 + i} +0000\n"
+                f"data 2\nv{i}\ndeleteall\n"
+            ).encode()
+        )
         for path, content in sorted(files.items()):
             data = content.encode()
             stream.extend(f"M 100644 inline {path}\ndata {len(data)}\n".encode() + data + b"\n")

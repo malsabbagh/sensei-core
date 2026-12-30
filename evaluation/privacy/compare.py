@@ -1,14 +1,15 @@
 """Compare synthetic classifications and transformations. No product is required."""
 
 import argparse
-from copy import deepcopy
-from importlib import import_module
-from importlib.metadata import version
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from copy import deepcopy
+from functools import partial
+from importlib import import_module
+from importlib.metadata import version
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from sensei_core.privacy import assess, cases
@@ -16,20 +17,28 @@ from sensei_core.privacy import assess, cases
 # Each tuple pins a commit, package root, dependencies and measured modules.
 PEERS = {
     "manager": (
-        "8ebfba8170aaada6367898af32461f87fa43a90a", "manager_sensei",
-        ("core",), ("privacy_sanitizer", "local_sanitizer"),
+        "8ebfba8170aaada6367898af32461f87fa43a90a",
+        "manager_sensei",
+        ("core",),
+        ("privacy_sanitizer", "local_sanitizer"),
     ),
     "code": (
-        "ac7c0a39e5d0107bdd856296cd9d3a9e47d9a27b", "src/code_sensei",
-        ("errors", "paths", "validation"), ("sanitization", "local_sanitizer"),
+        "ac7c0a39e5d0107bdd856296cd9d3a9e47d9a27b",
+        "src/code_sensei",
+        ("errors", "paths", "validation"),
+        ("sanitization", "local_sanitizer"),
     ),
     "review": (
-        "c0c08c5a08323c21f237150d715b40d0a8ffa121", "src/review_sensei",
-        ("errors",), ("sanitization",),
+        "c0c08c5a08323c21f237150d715b40d0a8ffa121",
+        "src/review_sensei",
+        ("errors",),
+        ("sanitization",),
     ),
     "qa": (
-        "8cfc9d0c788ac1b25a30fefe0cc62e489c4d0bc0", "qasensei_v2",
-        ("common",), ("planner/sanitizer", "local_sanitizer"),
+        "8cfc9d0c788ac1b25a30fefe0cc62e489c4d0bc0",
+        "qasensei_v2",
+        ("common",),
+        ("planner/sanitizer", "local_sanitizer"),
     ),
 }
 
@@ -56,7 +65,9 @@ def score(detect, *, only=None):
         category = case["category"]
         if only and category != only:
             continue
-        row = results.setdefault(category, dict(positive=0, negative=0, misses=0, false_positives=0))
+        row = results.setdefault(
+            category, {"positive": 0, "negative": 0, "misses": 0, "false_positives": 0}
+        )
         positive = case["expected"] != "continue"
         row["positive" if positive else "negative"] += 1
         observed = detect(deepcopy(case["packet"]))
@@ -77,7 +88,9 @@ def read_pinned(repo, ref, filename):
     return subprocess.run(
         ["git", "--no-replace-objects", "-C", repo, "cat-file", "blob", f"{ref}:{filename}"],
         env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""},
-        check=True, capture_output=True, timeout=10,
+        check=True,
+        capture_output=True,
+        timeout=10,
     ).stdout
 
 
@@ -106,9 +119,9 @@ def run_peer(product, repo):
             for route in routes:
                 try:
                     module = import_module(package + "." + route.replace("/", "."))
-                    result[route] = score(lambda p: transform(product, route, module, p))
+                    result[route] = score(partial(transform, product, route, module))
                     result[route]["source_bytes"] = (base / f"{route}.py").stat().st_size
-                except Exception:
+                except Exception:  # noqa: BLE001 - optional adapters have independent error types
                     # Product errors may include inputs or machine paths.
                     result[route] = {"status": "unverified", "reason": "adapter_failed"}
         finally:
@@ -140,7 +153,9 @@ def syntax_only(packet):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--peers", type=Path, help="trusted parent of the four *-sensei clones")
-    parser.add_argument("--email-validator", action="store_true", help="opt into local syntax checks")
+    parser.add_argument(
+        "--email-validator", action="store_true", help="opt into local syntax checks"
+    )
     args = parser.parse_args()
     report = {"core": score(lambda p: assess(p)["action"] != "continue")}
     for product, (ref, *_) in PEERS.items():
@@ -151,7 +166,7 @@ def main():
         try:
             if version("email-validator") == "2.4.0":
                 report["email_validator"] = score(syntax_only, only="email")
-        except Exception:
+        except Exception:  # noqa: BLE001 - optional adapters have independent error types
             report["email_validator"] = {"status": "unverified", "reason": "adapter_failed"}
     print(json.dumps(report, sort_keys=True, indent=2))
 

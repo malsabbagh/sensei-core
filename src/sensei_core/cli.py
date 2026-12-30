@@ -17,12 +17,17 @@ class Parser(argparse.ArgumentParser):
 
 
 def _doctor(args):
-    print(json.dumps({
-        "version": __version__,
-        "python": ".".join(map(str, sys.version_info[:2])),
-        "private_init_supported": os.name == "posix",
-        "offline": True,
-    }, sort_keys=True))
+    print(
+        json.dumps(
+            {
+                "version": __version__,
+                "python": ".".join(map(str, sys.version_info[:2])),
+                "private_init_supported": os.name == "posix",
+                "offline": True,
+            },
+            sort_keys=True,
+        )
+    )
     return 0
 
 
@@ -41,13 +46,19 @@ def main(argv=None) -> int:
     parser = Parser(prog="sensei-core", description="Offline Sensei operator tools.")
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
     commands = parser.add_subparsers(required=True)
-    doctor = commands.add_parser("doctor", help="Report local capabilities without probing services")
+    doctor = commands.add_parser(
+        "doctor", help="Report local capabilities without probing services"
+    )
     doctor.add_argument("--json", action="store_true", required=True)
     doctor.set_defaults(handler=_doctor)
 
     init = commands.add_parser("init", help="Create an empty private state root")
-    init.add_argument("--root", required=True, help="Absolute physical path outside source repositories")
-    init.add_argument("--dry-run", action="store_true", help="Inspect without creating the directory")
+    init.add_argument(
+        "--root", required=True, help="Absolute physical path outside source repositories"
+    )
+    init.add_argument(
+        "--dry-run", action="store_true", help="Inspect without creating the directory"
+    )
     init.set_defaults(handler=_init)
 
     from . import config, contracts

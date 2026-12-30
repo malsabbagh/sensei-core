@@ -45,8 +45,13 @@ def initialize(root: str, *, dry_run: bool = False) -> str:
                 child = os.open(path.name, flags, dir_fd=directory)
                 try:
                     info = os.fstat(child)
-                    if (info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700
-                            or os.listdir(child)):
+                    with os.scandir(child) as entries:
+                        occupied = next(entries, None) is not None
+                    if (
+                        info.st_uid != os.geteuid()
+                        or stat.S_IMODE(info.st_mode) != 0o700
+                        or occupied
+                    ):
                         raise StateError("conflicting_root")
                     return "unchanged"
                 finally:

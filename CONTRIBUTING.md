@@ -56,3 +56,15 @@ exit. To produce a retained wheel, run `uv build --offline --no-build-isolation
   resources belong in the package alongside distribution metadata.
 * `tests/` contains standard-library unittest cases. `scripts/` holds local
   verification tools. Neither directory ships in the wheel.
+* `contracts/` includes the v1 schema and success and refusal vectors.
+  `config/` includes the immutable resolver and two synthetic inputs.
+  `privacy/` contains the policy, report schema and labeled cases.
+  `benchmark/` contains the history generator, request manifest, scoring
+  key and output schema. All four are subpackages of `sensei_core`.
+* `evaluation/` holds source-only comparison and replay tools, plus selector
+  vectors. `docs/` explains operator behavior and experiment limitations.
+
+The full suite and integrated smoke check require local Git for the synthetic
+histories. To retain exactly the wheel tested in isolation, supply an existing
+empty directory to `python scripts/smoke_wheel.py --output-dir DIRECTORY`.
+An existing wheel is never overwritten.

@@ -1,11 +1,11 @@
 """Offline policy, export invariants and synthetic P1 regression controls."""
 
-from copy import deepcopy
-from importlib.resources import files
 import json
-from pathlib import Path
 import runpy
 import unittest
+from copy import deepcopy
+from importlib.resources import files
+from pathlib import Path
 
 from sensei_core.privacy import PrivacyError, assess, cases, validate_policy, validate_report
 
@@ -36,8 +36,9 @@ class PrivacyTests(unittest.TestCase):
                     errors.append((row["category"], result["action"]))
                 elif row["markers"]:
                     self.assertEqual(result["categories"], [row["category"]])
-        self.assertEqual(errors, [("name", "continue"), ("address", "continue"),
-                                  ("structured_secret", "mask")])
+        self.assertEqual(
+            errors, [("name", "continue"), ("address", "continue"), ("structured_secret", "mask")]
+        )
 
     def test_enforce_strongest_action(self):
         packet = {"email": "synthetic", "password": "synthetic"}
@@ -53,11 +54,17 @@ class PrivacyTests(unittest.TestCase):
         canary = "privateCanaryNeverEcho"
         policy = {"version": "sensei.privacy/1", "overrides": {}}
         validate_policy(policy)
-        for wrong in [None, [], {}, dict(policy, version=canary), dict(policy, grants=canary),
-                      dict(policy, overrides={canary: "block"}),
-                      dict(policy, overrides={"private_key": "mask"}),
-                      dict(policy, overrides={"email": "continue"}),
-                      dict(policy, overrides={"phone": canary})]:
+        for wrong in [
+            None,
+            [],
+            {},
+            dict(policy, version=canary),
+            dict(policy, grants=canary),
+            dict(policy, overrides={canary: "block"}),
+            dict(policy, overrides={"private_key": "mask"}),
+            dict(policy, overrides={"email": "continue"}),
+            dict(policy, overrides={"phone": canary}),
+        ]:
             with self.assertRaises(PrivacyError) as ctx:
                 validate_policy(wrong)
             self.assertNotIn(canary, str(ctx.exception))
@@ -75,11 +82,24 @@ class PrivacyTests(unittest.TestCase):
         canary = "unpublishedCanary"
         packet = {canary: [{"password": canary}, {"log": f"{canary}@example.org"}]}
         result = assess(packet)
-        self.assertEqual(result, {"version": "sensei.privacy-report/1",
-                                  "action": "mask", "categories": ["email", "structured_secret"]})
-        for change in ({"mapping": {1: canary}}, {"digest": canary}, {"version": canary},
-                       {"categories": [canary]}, {"action": canary}, {"action": "continue"},
-                       {"categories": ["phone", "phone"]}, {"categories": ["name", "email"]}):
+        self.assertEqual(
+            result,
+            {
+                "version": "sensei.privacy-report/1",
+                "action": "mask",
+                "categories": ["email", "structured_secret"],
+            },
+        )
+        for change in (
+            {"mapping": {1: canary}},
+            {"digest": canary},
+            {"version": canary},
+            {"categories": [canary]},
+            {"action": canary},
+            {"action": "continue"},
+            {"categories": ["phone", "phone"]},
+            {"categories": ["name", "email"]},
+        ):
             with self.assertRaises(PrivacyError) as ctx:
                 validate_report(result | change)
             self.assertNotIn(canary, str(ctx.exception))
@@ -90,8 +110,10 @@ class PrivacyTests(unittest.TestCase):
         for product in runner["PEERS"]:
             routes = runner["run_peer"](product, None)
             self.assertTrue(all(r == {"status": "unverified"} for r in routes.values()))
-        for detector, field, total in [(lambda p: p, "misses", "positive"),
-                                       (lambda p: {}, "false_positives", "negative")]:
+        for detector, field, total in [
+            (lambda p: p, "misses", "positive"),
+            (lambda p: {}, "false_positives", "negative"),
+        ]:
             rows = runner["score"](detector)["categories"]
             self.assertGreater(sum(r[total] for r in rows.values()), 0)
             self.assertTrue(all(r[field] == r[total] for r in rows.values()))

@@ -33,10 +33,16 @@ _PATTERNS = {
 }
 _MATCHERS = {k: re.compile(v, re.IGNORECASE) for k, v in _PATTERNS.items()}
 _FIELDS = {
-    "password": "structured_secret", "api_key": "structured_secret",
-    "secret": "structured_secret", "access_token": "access_token",
-    "private_key": "private_key", "full_name": "name", "address": "address",
-    "national_id": "identifier", "phone": "phone", "email": "email",
+    "password": "structured_secret",
+    "api_key": "structured_secret",
+    "secret": "structured_secret",
+    "access_token": "access_token",
+    "private_key": "private_key",
+    "full_name": "name",
+    "address": "address",
+    "national_id": "identifier",
+    "phone": "phone",
+    "email": "email",
 }
 
 
@@ -55,30 +61,44 @@ def _action(value: object) -> bool:
 
 def validate_policy(policy: dict) -> None:
     """Accept only known versions and category-specific tightening."""
-    if (type(policy) is not dict or any(type(k) is not str for k in policy)
-            or policy.keys() != {"version", "overrides"}
-            or type(policy["version"]) is not str or policy["version"] != _POLICY
-            or type(policy["overrides"]) is not dict):
+    if (
+        type(policy) is not dict
+        or any(type(k) is not str for k in policy)
+        or policy.keys() != {"version", "overrides"}
+        or type(policy["version"]) is not str
+        or policy["version"] != _POLICY
+        or type(policy["overrides"]) is not dict
+    ):
         raise PrivacyError("unsupported privacy policy")
     for category, action in policy["overrides"].items():
-        if (type(category) is not str or category not in _MINIMUM or not _action(action)
-                or _ACTIONS.index(action) < _ACTIONS.index(_MINIMUM[category])):
+        if (
+            type(category) is not str
+            or category not in _MINIMUM
+            or not _action(action)
+            or _ACTIONS.index(action) < _ACTIONS.index(_MINIMUM[category])
+        ):
             raise PrivacyError("unsafe privacy override")
 
 
 def validate_report(report: dict) -> None:
     """Reject extensible or inconsistent metadata before exporting a report."""
-    if (type(report) is not dict or any(type(k) is not str for k in report)
-            or report.keys() != {"version", "categories", "action"}
-            or type(report["version"]) is not str or report["version"] != _REPORT
-            or not _action(report["action"])):
+    if (
+        type(report) is not dict
+        or any(type(k) is not str for k in report)
+        or report.keys() != {"version", "categories", "action"}
+        or type(report["version"]) is not str
+        or report["version"] != _REPORT
+        or not _action(report["action"])
+    ):
         raise PrivacyError("invalid privacy report")
     labels = report["categories"]
-    if (type(labels) is not list or len(labels) > len(_MINIMUM)
-            or any(type(k) is not str or k not in _MINIMUM for k in labels)
-            or labels != sorted(set(labels))
-            or any(_ACTIONS.index(report["action"]) < _ACTIONS.index(_MINIMUM[k])
-                   for k in labels)):
+    if (
+        type(labels) is not list
+        or len(labels) > len(_MINIMUM)
+        or any(type(k) is not str or k not in _MINIMUM for k in labels)
+        or labels != sorted(set(labels))
+        or any(_ACTIONS.index(report["action"]) < _ACTIONS.index(_MINIMUM[k]) for k in labels)
+    ):
         raise PrivacyError("invalid privacy report")
 
 

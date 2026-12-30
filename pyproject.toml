@@ -19,3 +19,6 @@ include = ["sensei_core*"]
 
 [tool.setuptools.package-data]
 sensei_core = ["*.json", "**/*.json"]
+
+[tool.ruff]
+line-length = 100

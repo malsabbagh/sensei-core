@@ -33,3 +33,16 @@ in the same environment. Remove any operator-created empty root with `rmdir`
 after verifying its path. Uninstallation never removes product settings or state.
 
 See [the contributor guide](CONTRIBUTING.md) for offline development and checks.
+
+## Operator guides
+
+| Task | Entry point | What it checks |
+| --- | --- | --- |
+| [Validate v1 evidence](docs/contracts.md) | `sensei-core validate FILE --json` | Shape, capabilities, digests and declared status |
+| [Explain a plan](docs/config.md) | `sensei-core config explain --json` | Effective restrictions, source categories and a redacted fingerprint |
+| [Compare privacy behavior](docs/privacy.md) | `python evaluation/privacy/compare.py` from source | Synthetic matches and misses, with opt-in local peers |
+| [Benchmark retrieval](docs/benchmark.md) | `python -m sensei_core.benchmark --split all` | Ten pinned histories, required evidence and expected holds. Requires local Git |
+
+Core reports evidence and restrictions. Each product independently enforces
+its permissions and makes its own decisions. Keep native privacy filters
+enabled. The benchmark measures selection and reports static retry projections.

@@ -47,8 +47,9 @@ class Plan:
             "allow_network": self.allow_network,
             "privacy": self.privacy,
         }
-        encoded = json.dumps({"version": 1, "settings": values}, sort_keys=True,
-                             separators=(",", ":")).encode()
+        encoded = json.dumps(
+            {"version": 1, "settings": values}, sort_keys=True, separators=(",", ":")
+        ).encode()
         for key in _ROUTE | {"state_root"}:
             values[key] = "configured" if values[key] else "unset"
         values["read_roots"] = len(self.read_roots)
@@ -79,8 +80,12 @@ def _parse(raw):
 
 
 def _path(value, origin):
-    if (not isinstance(value, str) or not value.strip() or len(value) > 4096
-            or any(ord(c) < 32 for c in value)):
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > 4096
+        or any(ord(c) < 32 for c in value)
+    ):
         raise ConfigError("invalid_path")
     try:
         value.encode("utf-8")
@@ -111,7 +116,10 @@ def _minimal(roots):
 def _intersect(left, right):
     """Keep the narrower directory for every overlapping pair."""
     return _minimal(
-        child for a in left for b in right for child, parent in ((a, b), (b, a))
+        child
+        for a in left
+        for b in right
+        for child, parent in ((a, b), (b, a))
         if child.is_relative_to(parent)
     )
 
@@ -146,8 +154,16 @@ def _validate(settings, source, origin, trusted_project):
     return fields
 
 
-def resolve(*, profile=None, project=None, trust_project=False, environment=None,
-            invocation=None, native=None, base=None) -> Plan:
+def resolve(
+    *,
+    profile=None,
+    project=None,
+    trust_project=False,
+    environment=None,
+    invocation=None,
+    native=None,
+    base=None,
+) -> Plan:
     """Resolve explicit inputs. Environment is opt-in for library callers."""
     if type(trust_project) is not bool:
         raise ConfigError("invalid_trust")
@@ -173,8 +189,11 @@ def resolve(*, profile=None, project=None, trust_project=False, environment=None
     sources = {k: [] for k in sorted(_KEYS)}
     for source, data, origin in layers:
         fields = _validate(data, source, origin, trust_project)
-        if ("provider" in fields and selected["provider"] not in (None, fields["provider"])
-                and (selected["endpoint_ref"] or selected["credential_ref"])):
+        if (
+            "provider" in fields
+            and selected["provider"] not in (None, fields["provider"])
+            and (selected["endpoint_ref"] or selected["credential_ref"])
+        ):
             raise ConfigError("provider_conflict")
         for key, value in fields.items():
             previous = selected[key]
@@ -193,9 +212,13 @@ def resolve(*, profile=None, project=None, trust_project=False, environment=None
 
     if not selected["provider"] and (selected["credential_ref"] or selected["endpoint_ref"]):
         raise ConfigError("missing_provider")
-    for name, fallback in (("read_roots", ()), ("allow_network", False),
-                           ("budget_units", 0), ("privacy", "standard")):
-        if not set(sources[name]) - {"project"} and name != "privacy":
+    for name, fallback in (
+        ("read_roots", ()),
+        ("allow_network", False),
+        ("budget_units", 0),
+        ("privacy", "standard"),
+    ):
+        if name != "privacy" and not set(sources[name]) - {"project", "native"}:
             selected[name] = fallback
             sources[name].insert(0, "default")
         elif selected[name] is None:
@@ -205,9 +228,13 @@ def resolve(*, profile=None, project=None, trust_project=False, environment=None
 
 def _explain(args):
     try:
-        plan = resolve(profile=args.profile, project=args.project, trust_project=args.trust_project,
-                       environment=os.environ,
-                       invocation=_parse(args.settings) if args.settings is not None else None)
+        plan = resolve(
+            profile=args.profile,
+            project=args.project,
+            trust_project=args.trust_project,
+            environment=os.environ,
+            invocation=_parse(args.settings) if args.settings is not None else None,
+        )
     except ConfigError as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1

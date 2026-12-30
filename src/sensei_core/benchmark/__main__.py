@@ -11,7 +11,7 @@ from . import Selection, full_scope, run
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
-        self.exit(2, 'Invalid benchmark options. Use --help.\n')
+        self.exit(2, "Invalid benchmark options. Use --help.\n")
 
 
 def main():
@@ -34,7 +34,9 @@ def main():
     try:
         report = run(select, split=args.split)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-        print("Benchmark unavailable. Check Git and the installed fixture version.", file=sys.stderr)
+        print(
+            "Benchmark unavailable. Check Git and the installed fixture version.", file=sys.stderr
+        )
         return 2
     print(json.dumps(report, sort_keys=True))
     return 0 if report["passed"] else 1
