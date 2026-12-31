@@ -330,8 +330,7 @@ def _binding_matches(binding, request, coverage, refs):
         and binding.limits == request.limits
         and binding.obligations == request.obligations
         and binding.coverage == tuple(row for row in coverage if row.required)
-        and all(expected is None or expected == current
-                for expected, current in zip(binding.data_digests, request.data.digests))
+        and binding.data_digests == request.data.digests
     )
 
 
@@ -373,9 +372,8 @@ def validate(request: StageRequest, selection: PackingResult | tuple[SelectionRe
     reasons = (*_mandatory_reasons(coverage), *_native_reasons(request, coverage))
     if reasons:
         return _result(request, "hold", coverage, omissions=omissions, reasons=reasons)
-    if request.native_outcome == "no_change":
-        return _result(request, "no_change", coverage)
-    if type(selection) is PackingResult and selection.state == "no_change":
+    no_change = request.native_outcome == "no_change"
+    if not no_change and type(selection) is PackingResult and selection.state == "no_change":
         return _result(request, "hold", coverage, reasons=(Reason("preview_mismatch"),))
 
     items = []
@@ -389,11 +387,17 @@ def validate(request: StageRequest, selection: PackingResult | tuple[SelectionRe
         else:
             items.append(evidence[ref.id])
     items = tuple(items)
-    coverage = _coverage(request, evidence, permitted, {item.id for item in items})
+    selected_coverage = _coverage(request, evidence, permitted, {item.id for item in items})
+    if binding is not None and not _binding_matches(binding, request, selected_coverage, refs):
+        reasons += (Reason("preview_mismatch"),)
+    if no_change:
+        if reasons:
+            return _result(request, "hold", coverage, omissions=omissions, reasons=reasons)
+        return _result(request, "no_change", coverage)
+
+    coverage = selected_coverage
     reasons += _mandatory_reasons(coverage)
     reasons += _raw_reasons(items, request.limits, sum(len(item.body) for item in items))
-    if binding is not None and not _binding_matches(binding, request, coverage, refs):
-        reasons += (Reason("preview_mismatch"),)
     if reasons:
         return _result(request, "hold", coverage, items=items, omissions=omissions, reasons=reasons)
     if not request.data.complete or measure_final is None:

@@ -214,6 +214,29 @@ class PackingTests(unittest.TestCase):
         self.assertEqual(codes(pack.select(replace(native, native_outcome="hold"))), {"native_hold"})
         callback.assert_not_called()
 
+    def test_no_change_rechecks_supplied_refs_and_preview_binding(self):
+        case = request(obligations=(pack.Obligation("fix", ("entry",), kind="existing_fix"),))
+        preview = pack.select(case, measure_preview=measure)
+        native = replace(case, native_outcome="no_change")
+        callback = Mock(side_effect=AssertionError)
+        self.assertEqual(pack.validate(native, preview, measure_final=callback).state, "no_change")
+        updated = replace(native, evidence=(pack.Evidence("entry", b"fixed"), *case.evidence[1:]))
+        withdrawn = replace(
+            native, permitted_ids=tuple(item_id for item_id in case.permitted_ids if item_id != "extra"),
+            evidence=tuple(item for item in case.evidence if item.id != "extra"),
+        )
+        for current, selection, expected in (
+            (updated, preview.selected, "selection_mismatch"),
+            (withdrawn, preview.selected, "outside_scope"),
+            (replace(native, route="other"), preview, "preview_mismatch"),
+        ):
+            with self.subTest(expected=expected):
+                held = pack.validate(current, selection, measure_final=callback)
+                self.assertEqual(held.state, "hold")
+                self.assertIn(expected, codes(held))
+                self.assertIsNone(held.wire)
+        callback.assert_not_called()
+
     def test_final_independent_validation_checks_selection_grants_and_full_digests(self):
         case = request(ranked_ids=())
         preview = pack.select(case)
@@ -266,12 +289,69 @@ class PackingTests(unittest.TestCase):
         self.assertEqual(codes(preview), {"preview_pending", "wire_unmeasured", "stage_data_pending"})
         self.assertEqual(pack.validate(case, preview, measure_final=callback).state, "provisional")
         callback.assert_not_called()
-        final = replace(case, data=pack.StageData(plan=b"x" * 600))
-        held = pack.validate(final, preview, measure_final=measure)
+        final = replace(case, data=pack.StageData(plan=b"complete"))
+        held = pack.validate(final, preview, measure_final=callback)
+        self.assertEqual((held.state, codes(held)), ("hold", {"preview_mismatch"}))
+        callback.assert_not_called()
+        self.assertEqual(pack.validate(final, preview.selected, measure_final=measure).state, "ready")
+        self.assertEqual(pack.validate(final, pack.select(final, measure_preview=measure),
+                                       measure_final=measure).state, "ready")
+        oversized = replace(case, data=pack.StageData(plan=b"x" * 600))
+        held = pack.validate(oversized, preview.selected, measure_final=measure)
         self.assertEqual(codes(held), {"wire_budget"})
         sink = Mock()
         send_if_ready(held, sink)
         sink.assert_not_called()
+
+    def test_unmeasured_optional_selection_remains_pending_until_exact_final_check(self):
+        mandatory = request(ranked_ids=())
+        mandatory_size = pack.select(mandatory, measure_preview=measure).wire_sizes[0]
+        case = replace(mandatory, ranked_ids=("large",),
+                       limits=replace(mandatory.limits, wire_bytes=mandatory_size))
+        preview = pack.select(case)
+        self.assertIn("large", item_ids(preview))
+        self.assertEqual(preview.state, "provisional")
+        self.assertIsNone(preview.wire_sizes)
+        self.assertIn("wire_unmeasured", codes(preview))
+        sink = Mock()
+        send_if_ready(preview, sink)
+        held = pack.validate(case, preview, measure_final=measure)
+        self.assertEqual((held.state, codes(held)), ("hold", {"wire_budget"}))
+        send_if_ready(held, sink)
+        sink.assert_not_called()
+
+    def test_measured_preview_holds_when_live_wire_exceeds_the_bound_limits(self):
+        case = request(ranked_ids=())
+        size = pack.select(case, measure_preview=measure).wire_sizes[0]
+        case = replace(case, limits=replace(case.limits, wire_bytes=size, route_wire_bytes=size))
+        preview = pack.select(case, measure_preview=measure)
+
+        def expanded(packet):
+            original = measure(packet)
+            return replace(original, wire=original.wire + b" ")
+
+        held = pack.validate(case, preview, measure_final=expanded)
+        self.assertEqual(held.state, "hold")
+        self.assertEqual(codes(held), {"wire_budget", "route_wire_budget", "preview_mismatch"})
+        self.assertEqual(held.wire_sizes[0], size + 1)
+        self.assertIsNone(held.wire)
+        sink = Mock()
+        send_if_ready(held, sink)
+        sink.assert_not_called()
+
+    def test_measured_preview_binds_attribution_and_exact_tokens(self):
+        case = request(ranked_ids=())
+
+        def measured(packet):
+            return replace(measure(packet), input_tokens=9)
+
+        preview = pack.select(case, measure_preview=measured)
+        for change in ({"input_tokens": 8}, {"input_tokens": None}, {"plan_bytes": 0}):
+            with self.subTest(change=change):
+                held = pack.validate(case, preview,
+                                     measure_final=lambda packet: replace(measured(packet), **change))
+                self.assertEqual((held.state, codes(held)), ("hold", {"preview_mismatch"}))
+                self.assertIsNone(held.wire)
 
     def test_estimates_do_not_satisfy_exact_token_limit(self):
         case = request(limits=pack.StageLimits(512, 512, 512, route_input_tokens=4))
