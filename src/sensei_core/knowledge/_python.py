@@ -314,9 +314,8 @@ class Resolver:
         target = self._absolute(raw, current, path.rsplit("/", 1)[-1] in _PACKAGE_FILES)
         if not target:
             return None, None, "missing_peer"
-        if raw.startswith(".") and self.modules.get(target):
-            if conflict := self._relative_import_conflict(target):
-                return None, None, conflict
+        if raw.startswith(".") and self.modules.get(target) and (conflict := self._relative_import_conflict(target)):
+            return None, None, conflict
         parts = (*target.split("."), *tail)
         for index in range(len(parts), 0, -1):
             module = ".".join(parts[:index])
