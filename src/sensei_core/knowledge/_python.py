@@ -334,23 +334,25 @@ class Resolver:
         return None, None, "missing_peer"
 
     def _binding(self, path, module, scope, chain, depth=0):
-        name, *tail = chain
-        if scope.wildcard:
-            return None, None, "dynamic_reference"
-        bindings = scope.bindings.get(name)
-        if bindings is None:
-            return None, None, "missing_peer"
-        if len(bindings) != 1:
-            return None, None, "ambiguous_symbol"
-        binding = bindings[0]
-        if binding.reference:
-            return self._module_reference(binding.reference, path, module, tuple(tail), depth)
-        if not binding.fact:
-            return None, None, "dynamic_reference"
-        if not tail:
-            return path, binding.fact, ""
-        if binding.local_scope and binding.local_scope.kind == "class":
-            return self._binding(path, module, binding.local_scope, tail, depth)
+        # Local descent consumes a component without spending an import hop.
+        for position, name in enumerate(chain):
+            if scope.wildcard:
+                return None, None, "dynamic_reference"
+            bindings = scope.bindings.get(name)
+            if bindings is None:
+                return None, None, "missing_peer"
+            if len(bindings) != 1:
+                return None, None, "ambiguous_symbol"
+            binding = bindings[0]
+            if binding.reference:
+                return self._module_reference(binding.reference, path, module, chain[position + 1:], depth)
+            if not binding.fact:
+                return None, None, "dynamic_reference"
+            if position + 1 == len(chain):
+                return path, binding.fact, ""
+            scope = binding.local_scope
+            if scope is None or scope.kind != "class":
+                break
         return None, None, "dynamic_reference"
 
     def resolve(self, path, module, reference):
@@ -457,7 +459,14 @@ def load_syntax(value, blob, limits):
                 for fact_id, reference, local in records:
                     if type(reference) is not str:
                         return None
-                    target.bindings[key].append(_Binding(by_id[fact_id], reference, scope(local)))
+                    local_scope = scope(local)
+                    if local_scope is not None:
+                        # A definition advances its owner's qualified name. Lexical
+                        # parents and method receivers can legitimately point back.
+                        qualified = f"{name}.{key}" if name else key
+                        if not key.isidentifier() or raw_scopes[local][1] != qualified:
+                            return None
+                    target.bindings[key].append(_Binding(by_id[fact_id], reference, local_scope))
         # A bad cache must never introduce a cycle into lexical lookup.
         for current in scopes:
             for _ in range(limits.max_ast_depth + 1):
