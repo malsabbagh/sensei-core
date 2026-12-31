@@ -137,6 +137,7 @@ class Receipt:
     amount: Decimal | None = None
     rate_version: str | None = None
     corrects: str | None = None
+    elapsed_ms: int | None = None
 
     def __post_init__(self):
         for key in _ID_FIELDS:
@@ -166,6 +167,8 @@ class Receipt:
             raise UsageError("invalid_rate_reference")
         if self.corrects is not None:
             _identity(self.corrects)
+        if self.elapsed_ms is not None:
+            _counter(self.elapsed_ms)
 
     @property
     def event_key(self):
@@ -184,7 +187,7 @@ class Receipt:
     @classmethod
     def from_document(cls, document):
         required = {*_ID_FIELDS, "attempt", "occurred_ms", "observed_ms", "source", "outcome", "units"}
-        _numbered(document, required, {"currency", "amount", "rate_version", "corrects"})
+        _numbered(document, required, {"currency", "amount", "rate_version", "corrects", "elapsed_ms"})
         data = {key: value for key, value in document.items() if key != "version"}
         if "amount" in data:
             data["amount"] = _amount(data["amount"])
@@ -197,7 +200,7 @@ class Receipt:
             "attempt": self.attempt, "occurred_ms": self.occurred_ms, "observed_ms": self.observed_ms,
             "source": self.source, "outcome": self.outcome, "units": self.units.to_document(),
         }
-        for key in ("currency", "rate_version", "corrects"):
+        for key in ("currency", "rate_version", "corrects", "elapsed_ms"):
             value = getattr(self, key)
             if value is not None:
                 doc[key] = value

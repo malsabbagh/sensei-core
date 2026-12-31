@@ -38,7 +38,8 @@ A version 1 receipt uses these fields.
 ```
 
 Times are nonnegative Unix milliseconds in UTC. `occurred_ms` remains the
-original activity time and `observed_ms` tracks the observation. Attempt numbers
+original activity time and `observed_ms` tracks the observation. Optional
+`elapsed_ms` is actual host-observed execution duration. Attempt numbers
 start at one within a stage. Distinct paid retries carry distinct attempt and
 original request identities. The import envelope is `{"version":1,"receipts":[...]}`.
 
