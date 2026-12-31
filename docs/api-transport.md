@@ -78,6 +78,13 @@ completion. Core closes a closable stream on every outcome.
   A post-send timeout, interrupted read, invalid success response, redirect
   or server error must be reconciled through the original host.
 
+Grant consumption records use of the one-use authorization. `mark_sent`
+records possible network transmission. A budget transition or credential
+lookup can fail between those steps, producing `not_sent` with a consumed
+grant. The original host retains the grant's consumed state and the delivery
+outcome for that operation. Any applicable product reservation is released
+only if its ledger confirms release.
+
 Every outcome retains the safe local operation ID. Response telemetry
 omits provider request IDs, traces, headers and content. Optional usage
 units map provider counts to U1 `Units`, including known overlapping
