@@ -82,6 +82,7 @@ class _Pass:
     # A recognizer cannot multiply the bounded input into unbounded findings.
     remaining_findings: int = _MAX_NODES
     lookalike: bool = False
+    issued: dict[str, str] = field(default_factory=dict)
 
     def treatment(self, category: str) -> str:
         self.found.add(category)
@@ -174,7 +175,10 @@ def _text(value: str, state: _Pass, *, emit: bool, code: bool) -> str:
         (finding.start, finding.end, state.treatment(finding.category), finding.category)
         for finding in _find_text(value, state, code=code)
     ]
-    reserved = [(match.start(), match.end(), "mask", "") for match in _LABEL.finditer(value)]
+    reserved = [
+        (match.start(), match.end(), "mask", "")
+        for match in _LABEL.finditer(value) if match.group() not in state.issued
+    ]
     state.lookalike |= bool(reserved)
     if not emit or not (edits or reserved):
         return value
@@ -238,7 +242,8 @@ def _walk(value: object, state: _Pass, *, emit: bool, depth: int = 0, code=False
             category = _STRUCTURED.get(key.casefold().replace("-", "_"))
             is_split = split and key in {"email_local", "email_domain"}
             action = None
-            if category and item is not None and not (type(item) is str and not item):
+            issued = type(item) is str and category and state.issued.get(item) == category
+            if category and item is not None and not (type(item) is str and not item) and not issued:
                 action = state.treatment(category)
             prior = len(state.treatments)
             # Inspect inside opaque fields too, preserving any nested block.
@@ -331,7 +336,7 @@ class PrivacySession:
         self._owner = None
         self._closed = True
 
-    def _run(self, value, *, native_action, emit, finalize=None):
+    def _run(self, value, *, native_action, emit, finalize=None, verify_issued=False):
         self._available()
         if not _action(native_action):
             raise PrivacyError("invalid_native_action")
@@ -343,6 +348,8 @@ class PrivacySession:
                 self._actions, self._recognizer, self._aliases.copy(),
                 self._nonce, self._alias_characters,
             )
+            if verify_issued and not emit:
+                state.issued = {alias: kind for (kind, _), alias in self._aliases.items()}
             result = _walk(value, state, emit=emit)
             action = max(
                 [native_action, *(state.actions[category] for category in state.found)],
@@ -367,6 +374,17 @@ class PrivacySession:
     def sanitize(self, value, *, native_action: str = "continue"):
         """Return a new, sanitized JSON value or raise without a partial projection."""
         return self._run(value, native_action=native_action, emit=True)[0]
+
+    def require_clean(self, value, *, policy=None, native_action: str = "continue") -> None:
+        """Check final data against this live task, recognizing only its exact aliases."""
+        self._available()
+        if policy is not None and _actions(policy) != self._actions:
+            raise PrivacyError("policy_changed")
+        _, action, _, lookalike = self._run(
+            value, native_action=native_action, emit=False, verify_issued=True,
+        )
+        if action != "continue" or lookalike:
+            raise PrivacyError("clean_value_required")
 
 
 def require_clean(

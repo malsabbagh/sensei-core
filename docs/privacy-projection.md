@@ -15,6 +15,16 @@ with PrivacySession() as task:
 require_clean({"source": "examples/example.py"})
 ```
 
+Use the unbound `require_clean` for independent records. It rejects reserved
+placeholders. For a product rechecking its own projected request within one
+live task, supply `task.require_clean` as the final verifier alongside
+`task.sanitize`. The bound method recognizes only exact pseudonyms issued
+by that session. It still checks surrounding content, structured categories,
+the native action and any supplied policy. A generic mask has no issuing
+task identity and is refused by this verifier. Use the sealed final boundary
+when the operation needs to transport masked fields. Never disable the
+product's native or destination checks to accommodate an unsupported value.
+
 The CLI reads only stdin and emits a JSON value. Use a pipe or stdin
 redirection so actual input stays out of command arguments and shell
 history. These examples use synthetic data.

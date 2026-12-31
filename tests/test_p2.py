@@ -54,6 +54,33 @@ def run_cli(arguments, payload):
 
 
 class ProjectionTests(unittest.TestCase):
+    def test_only_active_issuer_can_recheck_projected_pseudonyms(self):
+        original = {"email": "demo@example.org", "body": "Contact demo@example.org."}
+        with PrivacySession() as task, PrivacySession() as other:
+            packet = task.sanitize(original)
+            self.assertNotEqual(packet["email"], original["email"])
+            task.require_clean(packet)
+            task.require_clean(json.loads(json.dumps(packet)))
+            for checker in (other.require_clean, require_clean):
+                with self.assertRaises(PrivacyError):
+                    checker(packet)
+            for bad in (
+                original, {"body": packet["email"] + " demo@example.org"},
+                {"body": packet["email"][:-2] + "2]"},
+                {"full_name": packet["email"]}, {"body": "[SENSEI-MASK]"},
+                {"password": packet["email"]}, {"email": packet["email"] + "!"},
+            ):
+                with self.assertRaises(PrivacyError):
+                    task.require_clean(bad)
+            with self.assertRaises(PrivacyError):
+                task.require_clean(packet, native_action="block")
+            with self.assertRaisesRegex(PrivacyError, "policy_changed"):
+                task.require_clean(
+                    packet, policy={"version": "sensei.privacy/1", "overrides": {"email": "block"}}
+                )
+        with self.assertRaises(PrivacyError):
+            task.require_clean(packet)
+
     def test_baseline_and_challenge(self):
         for suite in ("baseline", "challenge"):
             for row in cases(suite=suite):
