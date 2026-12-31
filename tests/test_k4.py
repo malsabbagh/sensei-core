@@ -105,21 +105,34 @@ def compare_k0():
 class RankingTests(unittest.TestCase):
     def test_k0_six_profiles_and_retry_chain(self):
         comparisons = compare_k0()
+        expected_recall = {
+            "cache": (1.0, 1.0),
+            "capacity": (1.0, 1.0),
+            "expiry": (1.0, 1.0),
+            "feed": (1.0, 1.0),
+            "imports": (1.0, 1.0),
+            "missing": (0.5, 0.5),
+            "north": (1.0, 1.0),
+            "rounding": (1.0, 1.0),
+            "south": (1.0, 1.0),
+            "west": (1.0, 1.0),
+        }
+        self.assertEqual(comparisons.keys(), expected_recall.keys())
         self.assertEqual({item["profile"] for item in comparisons.values()}, {
             "bug", "feature", "refactor", "architecture_repair", "performance", "regression",
         })
         self.assertTrue(all(item["passed"] for item in comparisons.values()), comparisons)
-        for result in comparisons.values():
-            self.assertEqual(*result["recall"])
-            self.assertLessEqual(result["distractors"][1], result["distractors"][0])
-            self.assertEqual(result["model_calls"], 0)
+        for case, result in comparisons.items():
+            with self.subTest(case=case):
+                self.assertEqual(result["recall"], expected_recall[case])
+                self.assertLessEqual(result["distractors"][1], result["distractors"][0])
+                self.assertEqual(result["model_calls"], 0)
         for case in ("north", "south", "west"):
             row = comparisons[case]
             self.assertTrue(set(row["ordered"][:5]) >= {
                 "service.py", "gateway.py", "client.py", "policy.txt", "tests/test_fetch.py",
             }, row)
             self.assertEqual(row["distractors"], (1, 0))
-        self.assertEqual(comparisons["missing"]["recall"], (0.5, 0.5))
 
     def test_rank_budget_rejects_missing_or_unbounded_fields(self):
         inputs = {"entry.py": b"def run(): return 1\n"}
