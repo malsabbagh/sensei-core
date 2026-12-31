@@ -132,7 +132,9 @@ The latter is internally consistent but requires an unsupported capability.
 Require an explicit major, currently 1. Minor versions 0–65535 are accepted
 only within the same closed shape and understood mandatory semantics.
 Negotiation accepts explicit lists or tuples. It enables the intersection with
-local capabilities, currently only `envelope.v1`. Unavailable optional features
+local capabilities, currently `envelope.v1` and `knowledge.v1`. For the latter,
+verify the [separate projection](snapshot.md) against an independent grant
+and the actual source pins. Unavailable optional features
 can be skipped without touching existing standalone flows. Repeated
 `--require` flags or the library's `require` list add reader requirements.
 A producer's optional feature satisfies a reader requirement only if both

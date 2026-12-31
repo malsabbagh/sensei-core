@@ -1,0 +1,195 @@
+"""Offline W1 interoperability check. Use a disposable environment with the selected wheels."""
+
+import argparse
+import importlib
+import importlib.metadata
+import json
+import os
+import subprocess
+from copy import deepcopy
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from sensei_core.artifacts import export_snapshot, verify_snapshot
+from sensei_core.artifacts.projection import envelope_for, project_graphs, verify_exchange
+from sensei_core.artifacts.wire import canonical, identity
+from sensei_core.knowledge import build_graph
+
+READERS = {
+    "code-sensei": "code_sensei",
+    "manager-sensei": "manager_sensei",
+    "review-sensei": "review_sensei",
+    "qa-sensei": "qasensei_v2",
+}
+
+
+def _git(root, *args):
+    env = {
+        "PATH": os.environ["PATH"],
+        "LC_ALL": "C",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_ALLOW_PROTOCOL": "",
+        "GIT_AUTHOR_NAME": "Fixture",
+        "GIT_COMMITTER_NAME": "Fixture",
+        "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
+        "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
+        "GIT_AUTHOR_DATE": "1700000000 +0000",
+        "GIT_COMMITTER_DATE": "1700000000 +0000",
+    }
+    return subprocess.run(
+        ["git", "-C", root, "-c", "core.hooksPath=" + os.devnull, *args],
+        env=env,
+        check=True,
+        capture_output=True,
+        timeout=10,
+        text=True,
+    ).stdout.strip()
+
+
+def fixture(base):
+    """All Git objects come from literal test data below. Never run fixture code."""
+    sources = {
+        "app": {
+            "gateway.py": "from service import fetch\ndef request():\n    return fetch()\n",
+            "service.py": "from client import send\ndef fetch():\n    return send()\n",
+            "client.py": "def send():\n    return 17\n",
+            "test_gateway.py": "from gateway import request\ndef test_request():\n    assert request() == 17\n",
+            "policy.txt": "Only the client owns retries. Total attempt ceiling is three.\n",
+        },
+        "peer": {"interface.py": "def send():\n    return 17\n"},
+    }
+    roots = {}
+    pins = []
+    paths = {}
+    graphs = {}
+    for rid, content in sorted(sources.items()):
+        root = base / rid
+        root.mkdir()
+        roots[rid] = str(root)
+        _git(root, "init", "-q", "--template=", "--object-format=sha1", "-b", "main")
+        for name, body in content.items():
+            (root / name).write_bytes(body.encode())
+        (root / "excluded.py").write_text("def private_symbol(): pass\n", encoding="utf-8")
+        _git(root, "add", "--", ".")
+        _git(root, "commit", "-q", "-m", "Independent snapshot fixture")
+        commit, tree = _git(root, "rev-parse", "HEAD", "HEAD^{tree}").splitlines()
+        pins.append({"id": rid, "commit": commit, "tree": tree})
+        paths[rid] = sorted(content)
+        graphs[rid] = build_graph(root, commit=commit, tree=tree, paths=paths[rid])
+    grant = {
+        "producer": "sensei-core",
+        "extractor": "python-ast.v1",
+        "repositories": pins,
+        "paths": paths,
+        "scope_digest": sha256(canonical(paths)).hexdigest(),
+        "policy_digest": sha256(sources["app"]["policy.txt"].encode()).hexdigest(),
+    }
+    record = project_graphs(graphs, grant=grant, roots=roots)
+    grant["snapshot_digest"] = record["digest"]
+    return record, grant, roots, graphs
+
+
+def probes(record, grant, roots):
+    raw = canonical(record)
+    if b"private_symbol" in raw or b"excluded.py" in raw or b"return 17" in raw:
+        raise AssertionError("projection included unselected source")
+    yield "allowed", raw, grant, roots
+    yield "tamper", raw.replace(b'"target":', b'"unknown":', 1), grant, roots
+    yield "wrong_producer", raw, dict(grant, producer="substitute"), roots
+    yield "policy_change", raw, dict(grant, policy_digest="3" * 64), roots
+    yield "scope_change", raw, dict(grant, scope_digest="4" * 64), roots
+    yield "revoked_path", raw, dict(grant, paths={**grant["paths"], "app": ["client.py"]}), roots
+    yield "missing_peer", raw, grant, {"app": roots["app"]}
+    bad = deepcopy(record)
+    fact = bad["facts"][0]
+    fact["evidence_digest"] = "5" * 64
+    fact["id"] = identity(fact, "id")
+    bad["facts"].sort(key=lambda r: r["id"])
+    bad["digest"] = identity(bad)
+    yield "forged_source", canonical(bad), dict(grant, snapshot_digest=bad["digest"]), roots
+    bad = deepcopy(record)
+    bad["repositories"][0]["tree"] = "6" * 40
+    bad["digest"] = identity(bad)
+    yield (
+        "swapped_tree",
+        canonical(bad),
+        dict(grant, snapshot_digest=bad["digest"], repositories=bad["repositories"]),
+        roots,
+    )
+
+
+def exercise(verify, record, grant, roots):
+    statuses = {}
+    for name, body, policy, checkouts in probes(record, grant, roots):
+        result = verify(body, grant=deepcopy(policy), roots=checkouts.copy())
+        status = result["status"]
+        if status not in {"verified", "incomplete", "invalid", "incompatible", "denied", "stale"}:
+            raise AssertionError("invalid report")
+        if any(
+            marker in canonical(result) for marker in (b"gateway.py", b"excluded.py", b"return 17")
+        ):
+            raise AssertionError("unsafe report")
+        statuses[name] = status
+    return {
+        "results": statuses,
+        "passed": all((k == "allowed") == (v == "verified") for k, v in statuses.items()),
+    }
+
+
+def run(repo_names):
+    with TemporaryDirectory() as wd:
+        root = Path(wd).resolve()
+        record, grant, roots, graphs = fixture(root)
+        out = root / "handoff"
+        out.mkdir(mode=0o700)
+        path = export_snapshot(out, record, grant=grant, roots=roots)
+        envelope = envelope_for(record)
+        raw = path.read_bytes()
+        if (
+            verify_exchange(canonical(envelope), raw, grant=grant, roots=roots)["status"]
+            != "verified"
+        ):
+            raise AssertionError("incomplete producer")
+        results = {"sensei-core": exercise(verify_snapshot, record, grant, roots)}
+        for name in repo_names:
+            try:
+                module = importlib.import_module(READERS[name] + ".core_snapshot")
+            except ImportError:
+                results[name] = {"status": "unverified", "passed": False}
+                continue
+            result = exercise(module.verify_snapshot, record, grant, roots)
+            try:
+                distribution = importlib.metadata.distribution(name)
+                owned = {distribution.locate_file(f).resolve() for f in distribution.files or []}
+                installed = Path(module.__file__).resolve() in owned
+            except importlib.metadata.PackageNotFoundError:
+                installed = False
+            result["evidence"] = "installed_offline" if installed else "source_only"
+            if installed:
+                result["version"] = distribution.version
+            results[name] = result
+        if path.read_bytes() != raw or any(
+            _git(p, "status", "--porcelain") for p in roots.values()
+        ):
+            raise AssertionError("reader side effect")
+        return {
+            "scope": "snapshot_reader_only",
+            "readers": results,
+            "graph_digests": {k: g.identity for k, g in graphs.items()},
+            "snapshot_digest": record["digest"],
+            "policy_digest": record["policy_digest"],
+            "facts": len(record["facts"]),
+            "passed": all(r["passed"] for r in results.values()),
+        }
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reader", action="append", choices=sorted(READERS))
+    options = parser.parse_args()
+    report = run(options.reader or sorted(READERS))
+    print(json.dumps(report, indent=2, sort_keys=True))
+    raise SystemExit(int(not report["passed"]))

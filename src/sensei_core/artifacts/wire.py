@@ -106,7 +106,7 @@ def grants(grant, *, reader):
     for repo, allowed in paths.items():
         check(
             type(allowed) is list
-            and len(allowed) <= 10000
+            and len(allowed) <= MAX_FACTS
             and all(path_allowed(p) for p in allowed),
             "denied",
         )

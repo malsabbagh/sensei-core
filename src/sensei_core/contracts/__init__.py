@@ -10,7 +10,7 @@ from functools import cache
 from importlib.resources import files
 
 MAX_BYTES = 65_536
-SUPPORTED = frozenset({"envelope.v1"})
+SUPPORTED = frozenset({"envelope.v1", "knowledge.v1"})
 
 
 @cache

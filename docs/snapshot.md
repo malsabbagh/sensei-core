@@ -78,3 +78,52 @@ dict) -> dict`. Use a redacted `status` of `verified`, `incomplete`, `stale`,
 Products choose their own native preview command and stricter behavior. Execute
 no imported source. Verification is independent of an optional envelope and
 requires no service, peer installation or writable shared store.
+
+## Producer and operator example
+
+Use a host-authorized checkout and a private, empty, physical export directory
+outside source trees, run evidence and derived caches. Supply two JSON objects
+from the host. The producer grant has the reader fields above except
+`snapshot_digest`. Set `producer` to `sensei-core`, `extractor` to
+`python-ast.v1` and supply the host's current policy and scope digests.
+For example, the paths mapping can be `{"app":["service.py"]}`. The roots
+object maps the same IDs to absolute physical paths. Pin immutable commits and
+their exact trees, with at most 2,048 paths per repository in the wire grant.
+Default extraction limits are lower and apply independently.
+
+```sh
+sensei-core knowledge export --json --grant producer.json --roots roots.json \
+    --directory "$out"
+sensei-core knowledge verify --json --grant consumer.json --roots roots.json \
+    --snapshot "$out/$digest" --envelope "$out/$envelope"
+```
+
+The first command builds in memory. To reuse a private index explicitly, add
+both `--cache-parent "$cache"` and `--trust-domain "$principal"`. See the
+[index guide](index.md). The index and the witnesses in the export directory
+have independent lifetimes. Use the returned `digest` and `envelope` as the
+two filenames. The receiver must obtain the approved digest and its current
+read grant independently. Never derive trust from the incoming files. A
+consumer with fewer permissions requests a new, smaller projection.
+
+The snapshot identity excludes its own digest. The v1 envelope uses the
+`knowledge.v1` feature and a single item whose digest covers all canonical
+snapshot bytes, including the identity. No closed v1 schema fields change.
+The envelope is optional for direct file exchange. If supplied, it must agree
+with this producer version and the snapshot. Each publication is immutable
+and atomic. If interrupted between publications, retry the same inputs.
+Use the pair only after successful verification of both files. A partial
+graph reports `incomplete` and a nonzero exit even when an artifact was
+produced. Never dispatch on a partial preview.
+
+## Reproduce the reader comparison
+
+With an explicit environment containing the five local builds, run
+`python -I -B evaluation/snapshots/compare.py`. The script imports the
+already installed readers, creates two temporary original Git histories and
+checks current access and source evidence. It never installs or clones peers.
+Select one or more readers with repeated `--reader` flags for development.
+A missing reader fails its row. Source and installed evidence are distinguished.
+Reader compatibility alone does not qualify planning, execution, usage,
+privacy or recovery. To roll back, disable new exchanges and retain evidence
+for native runs. Removing the disposable index alone cannot revoke access.

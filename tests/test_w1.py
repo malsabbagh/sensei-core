@@ -157,3 +157,98 @@ class SnapshotTest(unittest.TestCase):
             export_snapshot(out, self.artifact, grant=self.consumer, roots=self.roots)
         self.assertEqual(dest.read_bytes(), b"do not overwrite")
         self.assertEqual(list(out.iterdir()), [dest])
+
+    def test_bound_f2_reference_and_cache_eviction(self):
+        import json
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        from sensei_core.cli import main
+        from sensei_core.knowledge.index import prune
+
+        def invoke(*argv, expected=0):
+            stream = StringIO()
+            with redirect_stdout(stream):
+                rc = main(
+                    ["knowledge", *map(str, argv), "--grant", access, "--roots", roots, "--json"]
+                )
+            self.assertEqual(rc, expected, stream.getvalue())
+            self.assertNotIn("transport.py", stream.getvalue())
+            return json.loads(stream.getvalue())
+
+        access = str(self.base / "grant.json")
+        roots = str(self.base / "roots.json")
+        Path(roots).write_bytes(canonical({"app": str(self.root)}))
+        grant = {**self.grant, "paths": {"app": ["transport.py"]}}
+        Path(access).write_bytes(canonical(grant))
+        out, cache = self.base / "handoff", self.base / "cache"
+        out.mkdir(mode=0o700)
+        receipt = self.base / "native.sqlite"
+        receipt.write_bytes(b"native-authority")
+        before = receipt.stat()
+        args = ["export", "--directory", out]
+        offline = invoke(*args)
+        self.assertFalse(cache.exists())
+        invoke(*args, "--cache-parent", cache, expected=1)
+        args += ["--cache-parent", cache, "--trust-domain", "session"]
+        cold, warm = invoke(*args), invoke(*args)
+        self.assertEqual(offline, cold)
+        self.assertEqual(cold["status"], "exported")
+        self.assertEqual(cold["cached_graphs"], 0)
+        self.assertEqual({**cold, "cached_graphs": 1}, warm)
+        self.assertEqual(len(list(out.iterdir())), 2)
+        self.assertTrue(list(cache.rglob("index.json")))
+        prune(cache_parent=cache, apply=True, remove_all=True)
+        self.assertFalse(list(cache.rglob("index.json")))
+        expected = dict(grant, snapshot_digest=cold["digest"])
+        Path(access).write_bytes(canonical(expected))
+        ref = out / cold["envelope"]
+        verify = ["verify", "--snapshot", out / cold["digest"], "--envelope", ref]
+        self.assertEqual(invoke(*verify)["status"], "verified")
+        self.assertFalse(list(cache.rglob("index.json")))
+        Path(access).write_bytes(canonical(dict(expected, paths={"app": []})))
+        self.assertEqual(invoke(*verify, expected=1)["status"], "denied")
+        Path(access).write_bytes(canonical(expected))
+        reference = json.loads(ref.read_bytes())
+        reference["policy"]["digest"] = "f" * 64
+        reference["identity"] = identity(reference, "identity")
+        wrong = self.base / "swapped"
+        wrong.write_bytes(canonical(reference))
+        self.assertEqual(invoke(*verify[:-1], wrong, expected=1)["status"], "invalid")
+        self.assertEqual(receipt.stat().st_mtime_ns, before.st_mtime_ns)
+        self.assertEqual(receipt.read_bytes(), b"native-authority")
+
+    def test_partial_projection_and_invalidated_graph(self):
+        from dataclasses import asdict, replace
+
+        from sensei_core.artifacts.projection import envelope_for, project_graphs, verify_exchange
+        from sensei_core.knowledge import build_graph
+        from sensei_core.knowledge._records import digest
+
+        pin = self.grant["repositories"][0]
+        graph = build_graph(
+            self.root, commit=pin["commit"], tree=pin["tree"], paths=self.grant["paths"]["app"]
+        )
+
+        def project(value):
+            return project_graphs({"app": value}, grant=self.grant, roots=self.roots)
+
+        incomplete = project(graph)
+        self.assertGreater(incomplete["omissions"], 0)
+        consumer = {**self.grant, "snapshot_digest": incomplete["digest"]}
+        result = verify_exchange(
+            canonical(envelope_for(incomplete)),
+            canonical(incomplete),
+            grant=consumer,
+            roots=self.roots,
+        )
+        self.assertEqual(result["status"], "incomplete")
+        with self.assertRaises(SnapshotError):
+            project(replace(graph, gaps=()))
+        bad = replace(
+            graph,
+            identity="",
+            files=tuple(replace(f, evidence_digest="7" * 64) for f in graph.files),
+        )
+        with self.assertRaisesRegex(SnapshotError, "stale"):
+            project(replace(bad, identity=digest(asdict(bad))))
