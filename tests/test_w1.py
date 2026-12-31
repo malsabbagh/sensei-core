@@ -144,6 +144,50 @@ class SnapshotTest(unittest.TestCase):
         with self.assertRaises(SnapshotError):
             create_snapshot(grant=stale, roots=self.roots, facts=[self.claim])
 
+    def test_malformed_object_size_is_stale_for_create_and_verify(self):
+        from sensei_core.artifacts import source
+
+        native_git = source._git
+        for bad_size in (b"", b"not a size\n"):
+
+            def read_git(root, *args, size_output=bad_size):
+                if args[:2] == ("cat-file", "-s"):
+                    return size_output
+                return native_git(root, *args)
+
+            with self.subTest(size=bad_size), patch.object(source, "_git", side_effect=read_git):
+                self.assertEqual(self.check(), {"status": "stale"})
+                with self.assertRaisesRegex(SnapshotError, "^stale$"):
+                    create_snapshot(grant=self.grant, roots=self.roots, facts=[self.claim])
+
+    @unittest.skipUnless(os.name == "posix", "descriptor-based reads")
+    def test_snapshot_read_refuses_same_size_rewrite(self):
+        from sensei_core.artifacts import storage
+
+        artifact = self.base / "artifact.json"
+        artifact.write_bytes(b'{"a":1}')
+        fstat = os.fstat
+        changed = False
+
+        def read_stat(fd):
+            nonlocal changed
+            before = fstat(fd)
+            if not changed:
+                changed = True
+                artifact.write_bytes(b'{"a":2}')
+                earlier = before.st_mtime_ns - 2_000_000_000
+                os.utime(artifact, ns=(before.st_atime_ns, earlier))
+            return before
+
+        with storage.directory_fd(self.base, private=False) as directory:
+            with (
+                patch.object(storage.os, "fstat", side_effect=read_stat),
+                self.assertRaisesRegex(SnapshotError, "^invalid$"),
+            ):
+                storage.read_at(directory, artifact.name)
+            self.assertEqual(storage.read_at(directory, artifact.name), b'{"a":2}')
+        self.assertTrue(changed)
+
     @unittest.skipUnless(os.name == "posix", "private permissions")
     def test_unsafe_paths_and_conflict(self):
         out = self.base / "exports"
@@ -325,3 +369,37 @@ class SnapshotTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(SnapshotError, "stale"):
             project(replace(bad, identity=digest(asdict(bad))))
+
+
+    def test_silent_missing_graph_file_marks_projection_incomplete(self):
+        from dataclasses import asdict, replace
+
+        from sensei_core.artifacts.projection import project_graphs
+        from sensei_core.knowledge import build_graph
+        from sensei_core.knowledge._records import digest
+
+        paths = ["policy.txt", "transport.py"]
+        grant = {**self.grant, "paths": {"app": paths}}
+        pin = grant["repositories"][0]
+
+        def build(selected):
+            return build_graph(self.root, commit=pin["commit"], tree=pin["tree"], paths=selected)
+
+        def project(graph):
+            return project_graphs({"app": graph}, grant=grant, roots=self.roots)
+
+        full = build(paths)
+        self.assertEqual(project(full)["coverage"], "complete")
+        with self.assertRaisesRegex(SnapshotError, "^denied$"):
+            project(build(["transport.py"]))
+
+        # Retain the admitted scope and recompute identity after dropping a file.
+        trimmed = replace(
+            full, identity="", files=tuple(f for f in full.files if f.path == "transport.py")
+        )
+        record = project(replace(trimmed, identity=digest(asdict(trimmed))))
+        self.assertEqual(record["omissions"], 1)
+        self.assertEqual(record["coverage"], "incomplete")
+        self.assertEqual({fact["path"] for fact in record["facts"]}, {"transport.py"})
+        consumer = {**grant, "snapshot_digest": record["digest"]}
+        self.assertEqual(self.check(canonical(record), consumer)["status"], "incomplete")
