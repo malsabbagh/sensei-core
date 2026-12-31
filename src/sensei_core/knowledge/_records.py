@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, dataclass
 from hashlib import sha256
-import json
-
 
 EXTRACTOR_VERSION = 1
 RESOLUTION_VERSION = 1
