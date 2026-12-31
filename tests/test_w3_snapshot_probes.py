@@ -35,13 +35,28 @@ class SnapshotProbeTests(unittest.TestCase):
         probe = runpy.run_path(str(_PROBES / "check_privacy.py"))
         with PrivacySession() as session:
             verifier = probe["Evidence"](session.require_clean)
-            forged = {"body": probe["_TEXT"] + " [SENSEI-" + "0" * 32 + "-1]"}
-            with self.assertRaises(PrivacyError):
-                verifier(forged)
+            forged = {"body": probe["_DIRTY"].replace(probe["_CANARY"], "[SENSEI-" + "0" * 32 + "-1]")}
+            self.assertEqual(
+                verifier.check_projection(forged, lambda: verifier(forged), PrivacyError), "held",
+            )
             self.assertTrue(verifier.changed_seen)
             self.assertFalse(verifier.changed_verified)
-            verifier(session.sanitize({"body": probe["_DIRTY"]}))
+            issued = session.sanitize({"body": probe["_DIRTY"]})
+            self.assertEqual(
+                verifier.check_projection(issued, lambda: verifier(issued), PrivacyError), "allowed",
+            )
             self.assertTrue(verifier.changed_verified)
+
+    def test_lookalike_that_passes_core_screening_is_not_a_projection(self):
+        probe = runpy.run_path(str(_PROBES / "check_privacy.py"))
+        with PrivacySession() as session:
+            verifier = probe["Evidence"](session.require_clean)
+            lookalike = {"body": probe["_DIRTY"].replace(probe["_CANARY"], "[SENSEI-NOT-A-SESSION-ALIAS]")}
+            self.assertIsNone(session.require_clean(lookalike))
+            with self.assertRaisesRegex(probe["ContractError"], "^changed_canary_unclean$"):
+                verifier.check_projection(lookalike, lambda: verifier(lookalike), PrivacyError)
+            self.assertFalse(verifier.changed_seen)
+            self.assertFalse(verifier.changed_verified)
 
     def test_malformed_verifier_result_refuses_an_issued_projection(self):
         probe = runpy.run_path(str(_PROBES / "check_privacy.py"))
@@ -53,24 +68,39 @@ class SnapshotProbeTests(unittest.TestCase):
                     with self.assertRaisesRegex(
                         probe["ContractError"], "^privacy_verifier_invalid_result$"
                     ):
-                        verifier(packet)
+                        verifier.check_projection(packet, lambda: verifier(packet), PrivacyError)
                     self.assertTrue(verifier.changed_seen)
                     self.assertFalse(verifier.changed_verified)
 
     def test_only_an_allowed_verified_projection_passes_the_probe(self):
         probe = runpy.run_path(str(_PROBES / "check_privacy.py"))
         main = probe["main"]
-        for changed, verify_alias, expected_status, expected_code in (
-            ("allowed", True, "passed", 0),
-            ("allowed", False, "failed", 1),
-            ("held", True, "projection_held", 1),
-            ("unexpected", True, "failed", 1),
+        for changed, verification, expected_status, expected_code in (
+            ("allowed", "exact", "passed", 0),
+            ("allowed", "absent", "failed", 1),
+            ("allowed", "different_packet", "failed", 1),
+            ("allowed", "changed_after_verification", "failed", 1),
+            ("held", "exact", "projection_held", 1),
+            ("held", "absent", "projection_held", 1),
+            ("unexpected", "exact", "failed", 1),
         ):
-            with self.subTest(changed=changed, verify_alias=verify_alias):
-                def check(_module, session, verify, aliases, status=changed, run_verifier=verify_alias):
-                    if run_verifier:
-                        with session as active:
-                            verify(active.sanitize({"body": probe["_DIRTY"]}))
+            with self.subTest(changed=changed, verification=verification):
+                def check(_module, session, verify, aliases):
+                    with session as active:
+                        packet = active.sanitize({"body": probe["_DIRTY"], "retry": False})
+
+                        def at_boundary():
+                            if verification == "different_packet":
+                                verify({**packet, "retry": True})
+                            elif verification != "absent":
+                                verify(packet)
+                            if verification == "changed_after_verification":
+                                packet["retry"] = True
+                            if changed == "held":
+                                raise PrivacyError("fixture_hold")
+
+                        observed = verify.check_projection(packet, at_boundary, PrivacyError)
+                    status = changed if changed == "unexpected" else observed
                     return "held", status, "held", dict.fromkeys(aliases, "held")
 
                 products = {name: ("sys", check) for name in probe["_PRODUCTS"]}
