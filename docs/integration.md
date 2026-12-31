@@ -173,7 +173,7 @@ reader, original manifests and receipt bindings for admitted runs. Preserve
 pending operations and unresolved reservations. Prune only disposable caches,
 then recheck the standalone path with the product owner.
 
-## Run the five installed controls
+## Run the installed controls across all five packages
 
 Use a disposable Python environment with Git, venv, ensurepip and pip.
 Install only the five approved pure Python wheels and their pre-staged public
@@ -202,6 +202,8 @@ its **synthetic retry fixtures** offline in temporary environments.
 | Single-repository reuse | Count cold graph extractions. Require one extraction, a hit with no reparsing and independent reader verification after eviction. |
 | Two repositories | Reject unsupported formats, stale identities, swapped roots, altered grants, invented approval, incomplete coverage and tampering. |
 | [Product privacy](../evaluation/snapshots/PRIVACY.md) | Verify task aliases, fresh grants, revoked access and unsafe inputs against the four real adapter callbacks. |
+| Privacy scoring | Measure disclosures and unnecessary masking against the synthetic labeled cases. |
+| [Route compatibility and usage](../evaluation/snapshots/ROUTES.md) | Check all four hosts against an admitted route and a changed destination. Compare estimates, replay and unknown charges. |
 | Shared static retry example | Manager uses independently supplied attempt observations. Code checks Review's native assessment and computes the service-only scope. Review audits the pinned candidate even though its snapshot omits the gateway. |
 | [QA retry observation](../evaluation/snapshots/QA.md) | Separately prepared synthetic wheels measure actual downstream attempts and preserve error and success behavior. |
 

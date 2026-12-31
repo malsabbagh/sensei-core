@@ -1,4 +1,4 @@
-"""Run the five installed offline probes. These observations leave migration on hold."""
+"""Run offline probes on all five installed packages and keep migration on hold."""
 
 import argparse
 import json
@@ -105,6 +105,7 @@ def run(builds, wheels):
     }
     checks["privacy"] = probe("check_privacy.py")
     checks["privacy_corpus"] = probe("privacy_score.py")
+    checks["routes"] = probe("routes.py")
     checks["static_retry"] = probe("retry_pilot.py")
     checks["observed_retry"] = probe("qa_pilot.py")
     matrix = evaluate(doc, wheels=wheels)
