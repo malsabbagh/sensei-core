@@ -10,6 +10,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from evaluation.integration import evaluate, read_document
 from evaluation.integration.__main__ import main
@@ -23,7 +24,7 @@ from evaluation.integration.contract import (
     canonical,
     digest,
 )
-from evaluation.integration.fixture import observe_attempts, run_fixture
+from evaluation.integration.fixture import FixtureOwner, observe_attempts, run_fixture
 
 
 def file_digest(path):
@@ -113,6 +114,38 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(target["summary"]["integrated"]["observed"], 8)
             self.assertIsNone(target["summary"]["integrated"]["cost_per_verified_success_units"])
         self.assertNotIn("synthetic-opaque-canary", json.dumps(report))
+
+    def test_missing_component_reader_disagreement_holds_without_effects(self):
+        read_layers = FixtureOwner._read_layers
+
+        def narrower_view(owner, source, permitted, expected, facts):
+            if owner.root.name == "integrated" and "gateway.py" not in source:
+                # The missing-component fixture already lacks the gateway.
+                # Hide a second file only from the integrated reader.
+                source = {path: file for path, file in source.items() if path != "service.py"}
+            return read_layers(owner, source, permitted, expected, facts)
+
+        with patch.object(FixtureOwner, "_read_layers", narrower_view):
+            report = evaluate(run_fixture())
+
+        self.assertEqual(report["decision"], "hold")
+        self.assertFalse(report["dispatch_authority"])
+        for target in report["targets"]:
+            with self.subTest(product=target["product"]):
+                cells = {cell["scenario"]: cell for cell in target["cells"]}
+                self.assertEqual(target["status"], "hold")
+                hold = cells["missing_component"]
+                self.assertEqual(hold["status"], "hold")
+                self.assertEqual(hold["reasons"], ["covered_changed", "check_independent_source_verified_missing"])
+                self.assertFalse(hold["checks"]["independent_source_verified"])
+                self.assertEqual(hold["standalone"]["covered"], 2)
+                self.assertEqual(hold["integrated"]["covered"], 1)
+                for mode in ("standalone", "integrated"):
+                    self.assertEqual(hold[mode]["decision"], "incomplete")
+                    self.assertEqual((hold[mode]["dispatches"], hold[mode]["charges"]), (0, 0))
+                self.assertFalse(any(hold["replay"].values()))
+                self.assertFalse(any(hold["restart"].values()))
+                self.assertEqual(cells["feasible"]["status"], "fixture_only")
 
     def test_lower_work_cannot_override_regressions(self):
         mode = self.doc["rows"][0]["integrated"]

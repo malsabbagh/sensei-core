@@ -186,6 +186,11 @@ each wheel in a local `builds.json` object using the five distribution names
 as keys. Use the `builds` field format above without the surrounding evidence
 document. Keep these pins independent of the artifacts under inspection.
 
+Set `core_source` to the absolute path of the Core source checkout and keep
+its `evaluation/` directory intact. The isolated interpreter can start outside
+the checkout. The runner loads the evaluator from the sibling source directory
+and imports the products from the installed wheels.
+
 ```sh
 python -I -B "$core_source/evaluation/snapshots/installed.py" \
   --builds "$pins" \
@@ -216,9 +221,6 @@ vector. QA measures nine attempts. Review independently retains the omitted
 gateway and leaves the callback-driven static bound unknown. Manager and
 Code hold without sufficient native evidence. The earlier numeric static
 example uses different source identities and remains a separate control.
-Keep the checkout's `evaluation/` directory intact for the documented
-isolated invocation. The evaluator resolves from that directory and product
-imports resolve from the installed wheels.
 
 The checker deliberately supplies no missing qualification proof. Exit zero
 means the observations passed and the deployment decision stayed on hold.
