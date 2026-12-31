@@ -18,6 +18,8 @@ preflight. Manager builds its native capability request and checks a bound
 planner intent. QA resolves a stage inside its route boundary and rechecks
 the compatibility pin. Review packs its native primary request, then verifies
 the exact wire route and output limit before consuming a one-use grant.
+It constructs the built-in HTTP adapter without a custom opener. The fixture
+blocks and counts calls to the standard HTTP opener beneath that adapter.
 Endpoint drift, an encoder whose output limit changed and an expired
 review deadline each leave the journal unclaimed. The same grant then
 succeeds with five seconds left on the fixture clock. Core also refuses a changed

@@ -7,6 +7,7 @@ from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 _MODEL = "fixture-model"
@@ -262,6 +263,16 @@ def _manager(core, directory):
 
 
 def _review(core, directory):
+    # Exercise the native adapter. Refuse HTTP below route admission and
+    # keep the process-wide socket audit as a second independent guard.
+    reason = "review_fixture_dispatch_attempted"
+    with patch("urllib.request.OpenerDirector.open", side_effect=ProofError(reason)) as transport:
+        usage = _review_claim(core, directory)
+        _check(transport.call_count == 0, reason)
+        return usage
+
+
+def _review_claim(core, directory):
     from review_sensei.errors import ReviewInputError
     from review_sensei.llm_routing import NativeTransportPolicy, TransportRequest
     from review_sensei.models import ProviderRequest
@@ -304,14 +315,7 @@ def _review(core, directory):
     request_id = "2" * 64
     journal = DispatchJournal.create(directory / "review.sqlite", task=task, max_calls=1,
                                      max_input_bytes=_BYTES, max_output_bytes=_BYTES)
-    transport_attempts = 0
-
-    def refuse_transport(*args, **kwargs):
-        nonlocal transport_attempts
-        transport_attempts += 1
-        raise ProofError("review_fixture_dispatch_attempted")
-
-    provider = OllamaProvider(model=_MODEL, base_url=core.endpoint, opener=refuse_transport)
+    provider = OllamaProvider(model=_MODEL, base_url=core.endpoint)
     plan = pack_primary(provider, native_request, require_wire=True)
     wire = plan.wire
     _check(wire is not None, "review_wire_unavailable")
@@ -354,7 +358,6 @@ def _review(core, directory):
         "output": tokens.completion_tokens, "reasoning": tokens.reasoning_tokens,
         "cached_in_input": True, "reasoning_in_output": tokens.reasoning_in_completion,
     }
-    _check(transport_attempts == 0, "review_fixture_dispatch_attempted")
     return _compare_usage(_receipt("review", core.provider, receipt.request, units))
 
 
