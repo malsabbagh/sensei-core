@@ -298,7 +298,12 @@ def _review_claim(core, directory):
     )
     from review_sensei.providers.ollama import OllamaProvider
     from review_sensei.request_packing import pack_primary, primary_intent_digest
-    from review_sensei.transport_intent import AdaptedDispatch, DispatchGrant, DispatchJournal
+    from review_sensei.transport_intent import (
+        AdaptedDispatch,
+        DispatchGrant,
+        DispatchGrantFence,
+        DispatchJournal,
+    )
 
     class Adapter:
         def __init__(self, endpoint):
@@ -335,11 +340,17 @@ def _review_claim(core, directory):
     _check(wire is not None, "review_wire_unavailable")
     packet_digest = primary_intent_digest(provider, native_request, plan)
     grant = DispatchGrant(journal.identity, task, _STAGE, request_id, 1, route_pin, packet_digest, _BYTES)
-    adapted = AdaptedDispatch(native_policy, request, grant, journal, lambda current: current == grant,
-                              adapter=adapter)
 
-    def claim(selected, *, effective_request=native_request, seconds_left=5.0):
-        adapted.claim(
+    def authorize(issued):
+        return AdaptedDispatch(
+            native_policy, request, issued, journal, lambda current: current is issued,
+            adapter=adapter, fence=DispatchGrantFence(issued),
+        )
+
+    adapted = authorize(grant)
+
+    def claim(selected, *, effective_request=native_request, seconds_left=5.0, context=adapted):
+        context.claim(
             selected, provider=provider, native_request=effective_request,
             packet_digest=packet_digest, response_bytes=_BYTES, stage=_STAGE,
             remaining_seconds=lambda: seconds_left,
@@ -352,6 +363,11 @@ def _review_claim(core, directory):
           "transport_route_denied", attribute="diagnostic")
     _held(lambda: claim(wire, seconds_left=0.0), ReviewInputError,
           "deadline_exceeded", attribute="diagnostic")
+    revoked = authorize(replace(grant, request="3" * 64))
+    revoked.fence.revoke()
+    _held(lambda: claim(wire, context=revoked), ReviewInputError,
+          "transport_grant_changed", attribute="diagnostic")
+    _check(journal.observe(revoked.grant) == ("unclaimed", None), "review_revoked_intent_claimed")
     _check(journal.observe(grant) == ("unclaimed", None), "review_drift_claimed_intent")
     claim(wire)
     tokens = normalize_usage(prompt=100, output=50, total=150, cached=20, reasoning=10,
