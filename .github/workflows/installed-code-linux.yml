@@ -68,7 +68,7 @@ jobs:
           # shellcheck disable=SC2024
           sudo -n -- /usr/bin/unshare --net -- /usr/bin/setpriv \
             --reuid "$(id -u)" --regid "$(id -g)" --clear-groups --no-new-privs -- \
-            /usr/bin/env -i "PATH=$PATH" "TMPDIR=$scratch" LC_ALL=C.UTF-8 \
+            /usr/bin/env -i PATH=/usr/bin:/bin "TMPDIR=$scratch" LC_ALL=C.UTF-8 \
             "$runner_python" -I -B "$GITHUB_WORKSPACE/core/scripts/qualify_code_pair.py" \
             --core "$GITHUB_WORKSPACE/core" --core-revision "$CORE_REVISION" \
             --code "$GITHUB_WORKSPACE/code" --code-revision "$CODE_REVISION" \
