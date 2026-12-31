@@ -16,6 +16,7 @@ decision:
   allow_remote: true
   api_key_env: OLLAMA_API_KEY
   max_input_bytes: 262144
+  # Per-call decision timeout in ms (120s packaged ceiling, aligned with review-sensei main; bounded by review_deadline_seconds)
   timeout_ms: 120000
 
 # GitHub publication and conversation policy.
@@ -56,9 +57,11 @@ advanced:
     # Permit non-loopback provider traffic
     allow_data_egress: false
   resources:
-    # Provider request timeout in seconds
+    # Per-request provider timeout in seconds (aligned with review-sensei#923 and packaged cloud-ollama 900s default;
+    # ReviewSensei's Ollama transport honors this setting and clamps every call to min(timeout_seconds, remaining review_deadline_seconds))
     timeout_seconds: 900
     # Maximum provider calls for one review
     max_provider_calls: 64
-    # Whole-review wall clock deadline in seconds (up to the 1800s ceiling).
+    # Whole-review wall clock deadline in seconds (1800s packaged ceiling, aligned with review-sensei main;
+    # bounds total worst-case execution across all provider and decision calls).
     review_deadline_seconds: 1800
