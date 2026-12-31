@@ -51,6 +51,8 @@ See [the contributor guide](CONTRIBUTING.md) for offline development and checks.
 | [Pack a request](docs/packing.md) | `sensei-core context select --json` | Whole-file preview and missing obligations |
 | [Exchange knowledge](docs/snapshot.md) | `sensei-core knowledge export --help` | Independent read access, source pins and identity |
 | [Inspect a route](docs/models.md) | `sensei-core models list --help` | Declared capabilities and trusted destinations |
+| [Validate API exchanges](docs/api-transport.md) | `sensei_core.providers.api.submit` | Host admission, exact bytes and one bounded response |
+| [Check native protocols](docs/native-transport.md) | `sensei_core.providers.native` | Synthetic processes, one-use admission and recovery |
 | [Read usage](docs/usage.md) | `sensei-core usage report --help` | Reconciled receipts, known and unresolved costs |
 | [Check a workspace](docs/workspace.md) | `sensei-core workspace inspect --help` | Read-only workspace v1 inspection and checkpoint evidence |
 

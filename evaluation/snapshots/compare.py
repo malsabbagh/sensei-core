@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from sensei_core.artifacts import export_snapshot, verify_snapshot
 from sensei_core.artifacts.projection import envelope_for, project_graphs, verify_exchange
 from sensei_core.artifacts.wire import canonical, identity
-from sensei_core.knowledge import build_graph
+from sensei_core.knowledge.index import Grant, index, prune
 
 READERS = {
     "code-sensei": "code_sensei",
@@ -78,7 +78,6 @@ def fixture(base):
         commit, tree = _git(root, "rev-parse", "HEAD", "HEAD^{tree}").splitlines()
         pins.append({"id": rid, "commit": commit, "tree": tree})
         paths[rid] = sorted(content)
-        graphs[rid] = build_graph(root, commit=commit, tree=tree, paths=paths[rid])
     grant = {
         "producer": "sensei-core",
         "extractor": "python-ast.v1",
@@ -87,6 +86,24 @@ def fixture(base):
         "scope_digest": sha256(canonical(paths)).hexdigest(),
         "policy_digest": sha256(sources["app"]["policy.txt"].encode()).hexdigest(),
     }
+    for pin in pins:
+        rid = pin["id"]
+        args = {
+            "commit": pin["commit"],
+            "tree": pin["tree"],
+            "grant": Grant("reader-demo", rid, grant["policy_digest"], tuple(paths[rid])),
+            "cache_parent": base / "cache",
+        }
+        first = index(roots[rid], **args)
+        reuse = index(roots[rid], **args)
+        if (
+            first.report["status"] != "stored"
+            or first.graph != reuse.graph
+            or reuse.report["status"] != "hit"
+            or reuse.report["syntax_misses"]
+        ):
+            raise AssertionError("unverified graph reuse")
+        graphs[rid] = reuse.graph
     record = project_graphs(graphs, grant=grant, roots=roots)
     grant["snapshot_digest"] = record["digest"]
     return record, grant, roots, graphs
@@ -103,6 +120,15 @@ def probes(record, grant, roots):
     yield "scope_change", raw, dict(grant, scope_digest="4" * 64), roots
     yield "revoked_path", raw, dict(grant, paths={**grant["paths"], "app": ["client.py"]}), roots
     yield "missing_peer", raw, grant, {"app": roots["app"]}
+    yield "exchanged_roots", raw, grant, {"app": roots["peer"], "peer": roots["app"]}
+    for label, change in (
+        ("unsupported_format", {"schema": "sensei.knowledge/2"}),
+        ("forged_approval", {"approved": True}),
+        ("coverage_gap", {"omissions": 1, "coverage": "incomplete"}),
+    ):
+        changed = {**record, **change}
+        changed["digest"] = identity(changed)
+        yield label, canonical(changed), dict(grant, snapshot_digest=changed["digest"]), roots
     bad = deepcopy(record)
     fact = bad["facts"][0]
     fact["evidence_digest"] = "5" * 64
@@ -115,6 +141,15 @@ def probes(record, grant, roots):
     bad["digest"] = identity(bad)
     yield (
         "swapped_tree",
+        canonical(bad),
+        dict(grant, snapshot_digest=bad["digest"], repositories=bad["repositories"]),
+        roots,
+    )
+    bad = deepcopy(record)
+    bad["repositories"][0]["commit"] = "7" * 40
+    bad["digest"] = identity(bad)
+    yield (
+        "stale_commit",
         canonical(bad),
         dict(grant, snapshot_digest=bad["digest"], repositories=bad["repositories"]),
         roots,
@@ -146,6 +181,12 @@ def run(repo_names):
         out = root / "handoff"
         out.mkdir(mode=0o700)
         path = export_snapshot(out, record, grant=grant, roots=roots)
+        cache = root / "cache"
+        if len(list(cache.rglob("index.json"))) != len(roots):
+            raise AssertionError("missing reusable graphs")
+        prune(cache_parent=cache, apply=True, remove_all=True)
+        if list(cache.rglob("index.json")):
+            raise AssertionError("index still present")
         envelope = envelope_for(record)
         raw = path.read_bytes()
         if (
@@ -171,12 +212,17 @@ def run(repo_names):
             if installed:
                 result["version"] = distribution.version
             results[name] = result
-        if path.read_bytes() != raw or any(
-            _git(p, "status", "--porcelain") for p in roots.values()
+        if (
+            list(cache.rglob("index.json"))
+            or path.read_bytes() != raw
+            or any(_git(p, "status", "--porcelain") for p in roots.values())
         ):
             raise AssertionError("reader side effect")
         return {
             "scope": "snapshot_reader_only",
+            "warm_hits": len(graphs),
+            "reparsed_on_warm_load": 0,
+            "checked_after_cache_eviction": True,
             "readers": results,
             "graph_digests": {k: g.identity for k, g in graphs.items()},
             "snapshot_digest": record["digest"],

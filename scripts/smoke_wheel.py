@@ -161,7 +161,11 @@ from sensei_core import cli, config, contracts, privacy, benchmark
 from sensei_core import artifacts, context, knowledge, providers, usage, workspace
 from sensei_core.context import packing
 from sensei_core.knowledge import index
+from sensei_core.providers.api import submit
+from sensei_core.providers.native import NativeReport
 assert Path(sensei_core.__file__).is_relative_to(sys.prefix)
+assert callable(submit)
+assert NativeReport("fixture", "unknown", "pending", True).to_dict()["action"] == "reconcile_original"
 assert workspace.doctor_workspace()["dispatch_authority"] is False
 assert artifacts.verify_snapshot(b"{}", grant={}, roots={})["status"] == "denied"
 with privacy.PrivacySession() as task:
