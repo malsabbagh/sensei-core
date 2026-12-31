@@ -1,7 +1,9 @@
 """P1 offline classification for synthetic comparison. Never authorizes dispatch."""
 
 import json
+import math
 import re
+from dataclasses import dataclass
 from importlib.resources import files
 
 _POLICY = "sensei.privacy/1"
@@ -21,7 +23,10 @@ _MINIMUM = {
 }
 _PATTERNS = {
     "name": r"\b(?:full name|contact|nom|nombre)\s*[:=]\s*[^\W\d_]+\s+[^\W\d_]+",
-    "address": r"\b\d{1,6}\s+(?:\w+\s+){1,4}(?:road|street|lane|avenue|rd|st)\b",
+    "address": (
+        r"\b\d{1,6}\s+(?:\w+\s+){1,4}(?:road|street|lane|avenue|rd|st)\b"
+        r"|\b(?:calle|avenida|plaza|paseo|camino)(?:[ \t]+[^\W\d_]+){1,5},?[ \t]+\d{1,6}\b"
+    ),
     "email": r"(?<![\w.+%-])[\w.+%-]{1,64}@[\w.-]{1,190}\.[a-z]{2,63}\b",
     "phone": r"(?<!\w)(?:\+\d{1,3}[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}\b",
     "identifier": r"\b\d{3}-\d{2}-\d{4}\b",
@@ -32,6 +37,21 @@ _PATTERNS = {
     "restricted_path": r"(?:^|[\s/\\])\.(?:env|git|ssh|aws)(?=$|[\s./\\])",
 }
 _MATCHERS = {k: re.compile(v, re.IGNORECASE) for k, v in _PATTERNS.items()}
+# Require a salutation, two name-like words and a boundary. Avoid classifying
+# ordinary capitalized titles as names just because they have two words.
+_SALUTATION = re.compile(
+    r"\b(?:hello|hi|dear|hola|bonjour|salut),?[ \t]+"
+    r"([^\W\d_]+(?:[-'’][^\W\d_]+)*)[ \t]+([^\W\d_]+(?:[-'’][^\W\d_]+)*)"
+    r"(?=[!,.?\r\n]|$)",
+    re.IGNORECASE,
+)
+# Exempt only a whole reference assignment in an explicit code field.
+# A default argument, literal value, trailing statement or log remains sensitive.
+_ENV_KEY = r"""(?:'[A-Z_][A-Z0-9_]{0,95}'|"[A-Z_][A-Z0-9_]{0,95}")"""
+_REFERENCE = re.compile(
+    r"[ \t]*(?:password|secret|api_?key)[ \t]*=[ \t]*os\."
+    rf"(?:getenv\({_ENV_KEY}\)|environ\[{_ENV_KEY}\])[ \t]*"
+)
 _FIELDS = {
     "password": "structured_secret",
     "api_key": "structured_secret",
@@ -50,9 +70,12 @@ class PrivacyError(ValueError):
     """Fixed diagnostics only. Do not interpolate packet or policy data."""
 
 
-def cases() -> list[dict]:
-    """Read a fresh copy of the labeled, synthetic corpus."""
-    return json.loads(files(__package__).joinpath("cases.json").read_bytes())
+def cases(*, suite: str = "baseline") -> list[dict]:
+    """Read one versioned synthetic corpus without changing the original baseline."""
+    if type(suite) is not str or suite not in ("baseline", "challenge"):
+        raise PrivacyError("unknown privacy suite")
+    filename = "cases.json" if suite == "baseline" else "challenge.json"
+    return json.loads(files(__package__).joinpath(filename).read_bytes())
 
 
 def _action(value: object) -> bool:
@@ -63,11 +86,13 @@ def validate_policy(policy: dict) -> None:
     """Accept only known versions and category-specific tightening."""
     if (
         type(policy) is not dict
+        or len(policy) != 2
         or any(type(k) is not str for k in policy)
         or policy.keys() != {"version", "overrides"}
         or type(policy["version"]) is not str
         or policy["version"] != _POLICY
         or type(policy["overrides"]) is not dict
+        or len(policy["overrides"]) > len(_MINIMUM)
     ):
         raise PrivacyError("unsupported privacy policy")
     for category, action in policy["overrides"].items():
@@ -84,6 +109,7 @@ def validate_report(report: dict) -> None:
     """Reject extensible or inconsistent metadata before exporting a report."""
     if (
         type(report) is not dict
+        or len(report) != 3
         or any(type(k) is not str for k in report)
         or report.keys() != {"version", "categories", "action"}
         or type(report["version"]) is not str
@@ -102,26 +128,53 @@ def validate_report(report: dict) -> None:
         raise PrivacyError("invalid privacy report")
 
 
-def _inspect(value: object, found: set[str], depth: int = 0) -> None:
+@dataclass
+class _Budget:
+    nodes: int = 4096
+    characters: int = 65536
+
+
+def _inspect(
+    value: object, found: set[str], budget: _Budget, depth: int = 0, *, code=False
+) -> None:
+    budget.nodes -= 1
+    if budget.nodes < 0:
+        raise PrivacyError("privacy input too large")
     if depth > 32:
         raise PrivacyError("privacy input too deep")
     if type(value) is str:
-        found.update(k for k, pattern in _MATCHERS.items() if pattern.search(value))
+        budget.characters -= len(value)
+        if budget.characters < 0:
+            raise PrivacyError("privacy input too large")
+        for category, pattern in _MATCHERS.items():
+            if category == "structured_secret" and code and _REFERENCE.fullmatch(value):
+                continue
+            if pattern.search(value):
+                found.add(category)
+        for match in _SALUTATION.finditer(value):
+            if all(word[0].isupper() for word in match.groups()):
+                found.add("name")
+                break
     elif type(value) is list:
         for item in value:
-            _inspect(item, found, depth + 1)
+            _inspect(item, found, budget, depth + 1)
     elif type(value) is dict:
-        if any(type(k) is not str for k in value):
-            raise PrivacyError("invalid privacy input")
-        if {"email_local", "email_domain"} <= value.keys():
-            found.add("email")
         for key, item in value.items():
-            _inspect(key, found, depth + 1)
+            if type(key) is not str:
+                raise PrivacyError("invalid privacy input")
+            _inspect(key, found, budget, depth + 1)
             category = _FIELDS.get(key.casefold().replace("-", "_"))
             if category and item is not None and (type(item) is not str or item):
                 found.add(category)
-            _inspect(item, found, depth + 1)
-    elif value is not None and type(value) not in (bool, int, float):
+            _inspect(item, found, budget, depth + 1, code=key == "code")
+        if {"email_local", "email_domain"} <= value.keys():
+            found.add("email")
+    elif (
+        type(value) is float
+        and not math.isfinite(value)
+        or value is not None
+        and type(value) not in (bool, int, float)
+    ):
         raise PrivacyError("invalid privacy input")
 
 
@@ -134,6 +187,6 @@ def assess(packet: dict, *, policy: dict | None = None, native_action: str = "co
         validate_policy(policy)
         actions = _MINIMUM | policy["overrides"]
     found: set[str] = set()
-    _inspect(packet, found)
+    _inspect(packet, found, _Budget())
     action = max([native_action, *(actions[k] for k in found)], key=_ACTIONS.index)
     return {"version": _REPORT, "action": action, "categories": sorted(found)}

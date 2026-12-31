@@ -13,10 +13,11 @@ opt in to measuring the pinned sources in trusted local Git clones.
 ```sh
 python -B evaluation/privacy/compare.py
 python -B evaluation/privacy/compare.py --peers "$PEER_PARENT" --email-validator
+python -B evaluation/privacy/compare.py --suite challenge --peers "$PEER_PARENT"
 python -m unittest discover -s tests -p "test_p1.py"
 ```
 
-The second command expects children named `manager-sensei`, `code-sensei`,
+The peer commands expect children named `manager-sensei`, `code-sensei`,
 `review-sensei` and `qa-sensei`. Review the pins in the runner before use.
 Git reads only the named blobs, with replacements and fetch disabled. The
 runner imports the sanitizer modules and selected supporting files in private
@@ -52,8 +53,8 @@ existing product checks.
 
 | Minimum | Categories and example signals |
 |---|---|
-| Pseudonymize | Labeled names, structured name fields, email addresses (including an explicit split-field pair), formatted North American phone numbers |
-| Mask | Structured or English street addresses, SSN-shaped identifiers, bearer or recognized token prefixes, sensitive object keys and text assignments |
+| Pseudonymize | Labeled names, structured name fields, two capitalized words after a supported greeting, email addresses (including an explicit split-field pair), formatted North American phone numbers |
+| Mask | Structured addresses, English number-first streets, Spanish street names followed by a building number, SSN-shaped identifiers, bearer or recognized token prefixes, sensitive object keys and text assignments |
 | Block | Private key headers, the synthetic proprietary code pattern `INTERNAL-AAA-0000`, restricted path components such as `.env`, `.git`, `.ssh`, `.aws` |
 
 The closed `policy.schema.json` admits only v1 and per-category tightening.
@@ -62,6 +63,11 @@ only fixed vocabulary for version, action and unique categories.
 `validate_report` additionally checks canonical ordering. Reports omit
 offsets, paths, free text, receipts, hashes, task identifiers, substrings,
 placeholders and mappings. Validation diagnostics use fixed messages.
+Scanning stops with a fixed refusal above 32 levels of nesting, 4,096 nodes
+or 65,536 total Unicode characters. Nodes include the root, keys, containers
+and their values. Non-finite numbers are refused. These limits apply to
+decoded packet data. Products must also limit incoming bytes before decoding.
+
 The corpus contains original synthetic samples and labels. Never export a
 packet, exception traceback, peer result or mapping as report metadata.
 
@@ -91,17 +97,17 @@ counts, shown once in Local. The optional syntax recognizer covers email only.
 
 | Category | Sample | Core | M | C | R | Q | Local | Syntax |
 |---|---|---|---|---|---|---|---|---|
-| Name | 3 / 1 | 1 / 0 | 3 / 0 | 3 / 0 | 3 / 0 | 3 / 0 | 2 / 1 | — |
-| Address | 2 / 0 | 1 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | — |
+| Name | 3 / 1 | 0 / 0 | 3 / 0 | 3 / 0 | 3 / 0 | 3 / 0 | 2 / 1 | — |
+| Address | 2 / 0 | 0 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | — |
 | Email | 3 / 2 | 0 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | 1 / 0 |
 | Phone | 1 / 1 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | — |
 | Identifier | 1 / 0 | 0 / 0 | 1 / 0 | 1 / 0 | 0 / 0 | 1 / 0 | 1 / 0 | — |
 | Access token | 1 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | — |
 | Private key | 1 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | — |
-| Structured secret | 2 / 1 | 0 / 1 | 0 / 1 | 0 / 1 | 1 / 0 | 1 / 0 | 1 / 1 | — |
+| Structured secret | 2 / 1 | 0 / 0 | 0 / 1 | 0 / 1 | 1 / 0 | 1 / 0 | 1 / 1 | — |
 | Proprietary | 1 / 0 | 0 / 0 | 1 / 0 | 1 / 0 | 1 / 0 | 1 / 0 | 1 / 0 | — |
 | Restricted path | 2 / 1 | 0 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | — |
-| Total | 17 / 6 | 2 / 1 | 11 / 1 | 11 / 1 | 11 / 0 | 12 / 0 | 11 / 2 | 1 / 0 on email |
+| Total | 17 / 6 | 0 / 0 | 11 / 1 | 11 / 1 | 11 / 0 | 12 / 0 | 11 / 2 | 1 / 0 on email |
 
 **Interpretation.** Core scores any proposed treatment on a sensitive case as
 detection. Tests separately check the expected action and category. A peer
@@ -112,10 +118,33 @@ reconstruction. Zero benign examples in a category means its false-positive
 rate is unknown. Composed routes, product-level path controls, evaluator
 decisions, live traffic and Presidio remain unverified.
 
-Core missed an unlabeled name and a Spanish address. A benign environment
-lookup resembled a password assignment. Name labels, key boundaries and
-component boundaries limit broad matches. Local projectors treated a
-two-word code title as a name. The invalid synthetic identifier also exposes
+### Measuring the three changes
+
+The original 23 examples in `cases.json` are unchanged. To replay the prior
+classifier, run the baseline command in an isolated checkout of `b7d7943`.
+It missed a name in a greeting and a Spanish address, and flagged one
+environment lookup. The current rules recognize common salutations and
+selected Spanish street prefixes. The secret rule exempts a whole assignment
+to a direct `os.getenv` or `os.environ` reference only in a `code` field.
+A fallback value, a trailing statement, or the same text in a log still
+triggers treatment. A native block always wins.
+
+The separate [challenge set](../src/sensei_core/privacy/challenge.json)
+adds two sensitive and two benign cases per changed category. Run with
+`--suite challenge` or load `cases(suite="challenge")`. This set has no
+email cases, so the optional email recognizer remains unverified on it.
+
+| Category | Sample | Core | M | C | R | Q | Local |
+|---|---|---|---|---|---|---|---|
+| Name | 2 / 2 | 1 / 1 | 2 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | 1 / 1 |
+| Address | 2 / 2 | 0 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | 2 / 0 |
+| Structured secret | 2 / 2 | 0 / 0 | 1 / 2 | 1 / 1 | 1 / 0 | 2 / 0 | 1 / 2 |
+| Total | 6 / 6 | 1 / 1 | 5 / 2 | 5 / 1 | 5 / 0 | 6 / 0 | 4 / 3 |
+
+Core missed a person's name in unstructured prose and misclassified a team
+salutation as a person. These are regression examples created alongside the
+rules. They cannot establish accuracy on unseen data. Local projectors also
+treated a two-word code title as a name. The synthetic identifier exposes
 differences between shape matching and validity checks. Arbitrary splits,
 obfuscation, other languages, encoded data and unseen proprietary formats
 need independent coverage. Keep stricter field and path restrictions.

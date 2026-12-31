@@ -58,10 +58,10 @@ def transform(product, route, module, packet):
     raise ValueError("unsupported product")
 
 
-def score(detect, *, only=None):
+def score(detect, *, only=None, suite="baseline"):
     """Only aggregate counts leave the runner. No labels go to the detector."""
     results = {}
-    for case in cases():
+    for case in cases(suite=suite):
         category = case["category"]
         if only and category != only:
             continue
@@ -87,14 +87,20 @@ def read_pinned(repo, ref, filename):
     # A missing object must never initiate a lazy fetch, even in a partial clone.
     return subprocess.run(
         ["git", "--no-replace-objects", "-C", repo, "cat-file", "blob", f"{ref}:{filename}"],
-        env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""},
+        env={
+            "PATH": os.environ.get("PATH", os.defpath),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_NO_LAZY_FETCH": "1",
+            "GIT_ALLOW_PROTOCOL": "",
+        },
         check=True,
         capture_output=True,
         timeout=10,
     ).stdout
 
 
-def run_peer(product, repo):
+def run_peer(product, repo, *, suite="baseline"):
     ref, root, support, routes = PEERS[product]
     # Use a private package name so ambient or editable installations can't
     # supply missing files. Skip unrelated package initializers and providers.
@@ -119,7 +125,7 @@ def run_peer(product, repo):
             for route in routes:
                 try:
                     module = import_module(package + "." + route.replace("/", "."))
-                    result[route] = score(partial(transform, product, route, module))
+                    result[route] = score(partial(transform, product, route, module), suite=suite)
                     result[route]["source_bytes"] = (base / f"{route}.py").stat().st_size
                 except Exception:  # noqa: BLE001 - optional adapters have independent error types
                     # Product errors may include inputs or machine paths.
@@ -150,22 +156,31 @@ def syntax_only(packet):
     return False
 
 
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        self.exit(2, "Invalid privacy options. Use --help.\n")
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = _Parser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--suite", choices=("baseline", "challenge"), default="baseline")
     parser.add_argument("--peers", type=Path, help="trusted parent of the four *-sensei clones")
     parser.add_argument(
         "--email-validator", action="store_true", help="opt into local syntax checks"
     )
     args = parser.parse_args()
-    report = {"core": score(lambda p: assess(p)["action"] != "continue")}
+    report = {
+        "suite": args.suite,
+        "core": score(lambda p: assess(p)["action"] != "continue", suite=args.suite),
+    }
     for product, (ref, *_) in PEERS.items():
         repo = args.peers / f"{product}-sensei" if args.peers else None
-        report[product] = {"revision": ref, "routes": run_peer(product, repo)}
+        report[product] = {"revision": ref, "routes": run_peer(product, repo, suite=args.suite)}
     report["email_validator"] = {"status": "unverified"}
-    if args.email_validator:
+    if args.email_validator and args.suite == "baseline":
         try:
             if version("email-validator") == "2.4.0":
-                report["email_validator"] = score(syntax_only, only="email")
+                report["email_validator"] = score(syntax_only, only="email", suite=args.suite)
         except Exception:  # noqa: BLE001 - optional adapters have independent error types
             report["email_validator"] = {"status": "unverified", "reason": "adapter_failed"}
     print(json.dumps(report, sort_keys=True, indent=2))

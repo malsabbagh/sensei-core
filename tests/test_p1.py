@@ -1,8 +1,10 @@
 """Offline policy, export invariants and synthetic P1 regression controls."""
 
+import io
 import json
 import runpy
 import unittest
+from contextlib import redirect_stderr
 from copy import deepcopy
 from importlib.resources import files
 from pathlib import Path
@@ -11,17 +13,16 @@ from sensei_core.privacy import PrivacyError, assess, cases, validate_policy, va
 
 
 class PrivacyTests(unittest.TestCase):
-    def test_labeled_cases_and_known_errors(self):
-        corpus = cases()
+    def check_cases(self, corpus):
         schemas = files("sensei_core.privacy")
         report = json.loads(schemas.joinpath("report.schema.json").read_bytes())
         policy = json.loads(schemas.joinpath("policy.schema.json").read_bytes())
         labels = set(report["properties"]["categories"]["items"]["enum"])
         self.assertEqual(labels, set(policy["properties"]["overrides"]["properties"]))
-        self.assertEqual(labels, {row["category"] for row in corpus if row["markers"]})
         errors = []
         for row in corpus:
             with self.subTest(rationale=row["rationale"]):
+                self.assertIn(row["category"], labels)
                 self.assertTrue(row["rationale"])
                 self.assertIn(row["expected"], report["properties"]["action"]["enum"])
                 self.assertEqual(bool(row["markers"]), row["expected"] != "continue")
@@ -36,9 +37,47 @@ class PrivacyTests(unittest.TestCase):
                     errors.append((row["category"], result["action"]))
                 elif row["markers"]:
                     self.assertEqual(result["categories"], [row["category"]])
+        return errors
+
+    def test_original_baseline(self):
+        corpus = cases()
+        self.assertEqual(len(corpus), 23)
+        self.assertEqual(len({row["category"] for row in corpus if row["markers"]}), 10)
+        self.assertEqual(self.check_cases(corpus), [])
+
+    def test_ambiguous_language_and_benign_controls(self):
+        challenge = cases(suite="challenge")
+        self.assertEqual(len(challenge), 12)
+        self.assertEqual(sum(bool(row["markers"]) for row in challenge), 6)
         self.assertEqual(
-            errors, [("name", "continue"), ("address", "continue"), ("structured_secret", "mask")]
+            self.check_cases(challenge), [("name", "continue"), ("name", "pseudonymize")]
         )
+        with self.assertRaisesRegex(PrivacyError, "^unknown privacy suite$"):
+            cases(suite="private-canary")
+
+    def test_reference_exception_is_narrow_and_cannot_override_native_action(self):
+        reference = 'password = os.getenv("SAMPLE_ENV")'
+        self.assertEqual(assess({"code": reference})["action"], "continue")
+        self.assertEqual(assess({"code": reference}, native_action="block")["action"], "block")
+        for packet in (
+            {"code": reference + " or 'dummy'"},
+            {"code": reference, "nested": {"password": "dummy"}},
+            {"log": reference},
+            {"code": 'password = os.getenv("SAMPLE_ENV", "dummy")'},
+            {"code": 'password = "dummy"'},
+        ):
+            self.assertEqual(assess(packet)["action"], "mask")
+
+    def test_bounded_packet_scan(self):
+        # Count the root and keys, as well as values.
+        self.assertEqual(assess({"x": "a" * 65535})["action"], "continue")
+        self.assertEqual(assess({"x": [None] * 4093})["action"], "continue")
+        for packet in ({"x": "a" * 65536}, {"x": ["b" * 32768] * 2}, {"x": [None] * 4094}):
+            with self.assertRaisesRegex(PrivacyError, "^privacy input too large$"):
+                assess(packet)
+        for nonfinite in (float("inf"), float("nan")):
+            with self.assertRaisesRegex(PrivacyError, "^invalid privacy input$"):
+                assess({"x": nonfinite})
 
     def test_enforce_strongest_action(self):
         packet = {"email": "synthetic", "password": "synthetic"}
@@ -107,6 +146,15 @@ class PrivacyTests(unittest.TestCase):
     def test_comparison_controls_and_missing_peers(self):
         path = Path(__file__).resolve().parents[1] / "evaluation" / "privacy" / "compare.py"
         runner = runpy.run_path(str(path))
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit):
+            runner["_Parser"]().parse_args(["--private-canary"])
+        self.assertNotIn("private-canary", err.getvalue())
+        comparison = runner["score"](lambda p: assess(p)["action"] != "continue", suite="challenge")
+        self.assertEqual(
+            comparison["categories"]["name"],
+            {"positive": 2, "negative": 2, "misses": 1, "false_positives": 1},
+        )
         for product in runner["PEERS"]:
             routes = runner["run_peer"](product, None)
             self.assertTrue(all(r == {"status": "unverified"} for r in routes.values()))
