@@ -1,9 +1,13 @@
 import hashlib
 import json
+import os
+import runpy
 import subprocess
 import sys
+import tempfile
 import unittest
 from importlib.resources import files
+from pathlib import Path
 
 from sensei_core.contracts import MAX_BYTES, negotiate, validate
 
@@ -50,6 +54,52 @@ class Contracts(unittest.TestCase):
         self.assertEqual(
             json.loads(vector("refusal")), json.loads(encode(json.loads(vector("refusal"))))
         )
+
+    def test_independent_generator_and_file_cli(self):
+        script = Path(__file__).resolve().parents[1] / "evaluation/contracts/vectors.py"
+        generator = runpy.run_path(str(script))
+        self.assertEqual(
+            set(generator["STATUSES"].values()),
+            {
+                "ok",
+                "unsupported",
+                "missing_evidence",
+                "policy_denied",
+                "invalid",
+            },
+        )
+        for case, expected in generator["STATUSES"].items():
+            with self.subTest(case=case):
+                raw = generator["generate"](case).encode()
+                self.assertEqual(raw, vector(case))
+                self.assertEqual(validate(raw)["status"], expected)
+                path = ROOT.joinpath("vectors", case + ".json")
+                result = subprocess.run(
+                    [sys.executable, "-B", "-m", "sensei_core", "validate", str(path), "--json"],
+                    check=False,
+                    capture_output=True,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, int(expected != "ok"))
+                self.assertEqual(json.loads(result.stdout), validate(raw))
+                self.assertFalse(result.stderr)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX named pipes")
+    def test_file_input_refuses_named_pipe_without_waiting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pipe = Path(tmp) / "synthetic-canary"
+            os.mkfifo(pipe)
+            result = subprocess.run(
+                [sys.executable, "-B", "-m", "sensei_core", "validate", str(pipe), "--json"],
+                check=False,
+                capture_output=True,
+                timeout=5,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(
+                json.loads(result.stdout), {"status": "invalid", "reason": "unreadable"}
+            )
+            self.assertFalse(result.stderr)
 
     def test_reordering_and_identity(self):
         record = json.loads(vector())

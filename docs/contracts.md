@@ -18,7 +18,7 @@ python -c 'from importlib.resources import files; print(files("sensei_core.contr
 ```
 
 Use `sensei-core validate FILE --json` for a local file. Supply a regular file
-or a finite stream. Omit `--json` for the status alone. Exit 0 means the
+or pipe a finite stream through stdin with `-`. Named pipes as file arguments are refused. Omit `--json` for the status alone. Exit 0 means the
 envelope passed, 1 means refusal and 2 means invalid CLI arguments.
 
 ```python
@@ -76,7 +76,25 @@ paths or credentials. Validation cannot determine whether an ID contains a secre
 
 ## Reproduce the vectors
 
-Use the success vector's literal IDs, roles and statuses. The synthetic tree
+The [standalone generator](../evaluation/contracts/vectors.py) uses only
+Python's standard library. It emits one file on stdout. A consumer can run it
+without importing Core or reading the packaged vectors.
+
+```sh
+python -I evaluation/contracts/vectors.py success | sensei-core validate - --json
+```
+
+| Argument | Expected status | Change from success |
+| --- | --- | --- |
+| `success` | `ok` | Complete envelope with one unavailable optional feature |
+| `refusal` | `unsupported` | Unknown mandatory feature |
+| `incomplete` | `missing_evidence` | Declared partial coverage |
+| `denied` | `policy_denied` | Explicit denial with valid integrity digests |
+| `tampered` | `invalid` | Item changed after computing both digests |
+
+Each file ships in `sensei_core.contracts/vectors` under the matching name with
+a `.json` extension. To implement the same examples in another language,
+use the success vector's literal IDs, roles and statuses. The synthetic tree
 pins are 40 copies of `1` and `2`, respectively. Starting with that object as
 `record`, regenerate every digest using only the standard library.
 

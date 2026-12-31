@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+import os
 import re
+import stat
 import sys
 from functools import cache
 from importlib.resources import files
@@ -151,12 +153,24 @@ def validate(raw, *, require=()):
     return {**agreement, "identity": identity}
 
 
+def _open_record(path, flags):
+    # Never wait for a named pipe to acquire a writer. Streams must use stdin.
+    fd = os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("regular file required")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def _run(args):
     try:
         if args.file == "-":
             raw = sys.stdin.buffer.read(MAX_BYTES + 1)
         else:
-            with open(args.file, "rb") as stream:
+            with open(args.file, "rb", opener=_open_record) as stream:
                 raw = stream.read(MAX_BYTES + 1)
     except (OSError, ValueError):
         result = _result("invalid", "unreadable")

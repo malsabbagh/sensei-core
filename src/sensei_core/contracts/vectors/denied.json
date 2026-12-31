@@ -1,0 +1,54 @@
+{
+  "version": {
+    "major": 1,
+    "minor": 0
+  },
+  "features": {
+    "required": [
+      "envelope.v1"
+    ],
+    "optional": [
+      "preview.v2"
+    ]
+  },
+  "producer": {
+    "id": "example-producer",
+    "version": "1.0.0"
+  },
+  "repository": {
+    "id": "example-repo",
+    "trees": [
+      {
+        "role": "base",
+        "oid": "1111111111111111111111111111111111111111"
+      },
+      {
+        "role": "head",
+        "oid": "2222222222222222222222222222222222222222"
+      }
+    ]
+  },
+  "scope_digest": "bdb53d401768cf538dc9375014e4fac86d34f9f08ac42320f0e7ba3a3037593a",
+  "policy": {
+    "id": "example-policy.v1",
+    "digest": "f0b955da26c93d508fe17ceea491db7a5384dc7ae0b9639633866ea0d00d1169",
+    "decision": "deny"
+  },
+  "provenance": {
+    "extractor": "example-extractor.v1",
+    "evidence_digest": "3c5763d016c26246a8b8906f3eacf399cb980b20b7efd076acc4435ffd307789"
+  },
+  "coverage": "complete",
+  "redaction": "passed",
+  "payload": {
+    "kind": "example-manifest.v1",
+    "items": [
+      {
+        "id": "item-01",
+        "digest": "f89bccbb22604435c7dafdaecff608830ba7be16541b5b804746fab9993fe9fe"
+      }
+    ]
+  },
+  "content_digest": "42ba2e874e570a6951ca2c2b0cb6ec5a3fd0e40a3552132025b3af60fc9d8f71",
+  "identity": "08ae72e6eb6b94833652bd28d43b7a954308cfd083706c33af928e74b4eccd51"
+}
