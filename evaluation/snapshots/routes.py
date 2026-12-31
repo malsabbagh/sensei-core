@@ -291,6 +291,7 @@ def _review_claim(core, directory):
     from review_sensei.llm_routing import NativeTransportPolicy, TransportRequest
     from review_sensei.models import ProviderRequest
     from review_sensei.provider_usage import (
+        DispatchUsage,
         ProviderUsageObservation,
         normalize_usage,
         reconcile_dispatch_usage,
@@ -375,9 +376,29 @@ def _review_claim(core, directory):
     observation = ProviderUsageObservation(
         1, _STAGE, "initial", "response_received", core.provider, _MODEL, tokens=tokens,
     )
-    adapted.record(observation, output_bytes=12)
     receipt = usage_receipt(observation, task=task, request=request_id, attempt=1, stage=_STAGE,
                             provider=core.provider, grant_binding=grant.binding)
+    # This fixture has no live sender. Only the journal recovery API may settle it.
+    _held(lambda: adapted.record(observation, output_bytes=12), ReviewInputError,
+          "transport_sender_required", attribute="diagnostic")
+    expected = DispatchUsage(
+        task, _STAGE, request_id, 1, core.provider, "response_received",
+        tokens=normalize_usage(prompt=_UNITS["input"], output=_UNITS["output"], total=150,
+                               cached=_UNITS["cached_input"], reasoning=_UNITS["reasoning"],
+                               reasoning_in_completion=_UNITS["reasoning_in_output"]),
+        token_basis="measured", grant_binding=grant.binding,
+    )
+    response_size = len(b"fixture text")
+
+    def verify_fixture(current, recovered, size):
+        return current == grant and recovered == expected and size == response_size
+
+    recovery = DispatchJournal(journal.path)
+    _held(lambda: recovery.reconcile(grant, receipt, output_bytes=response_size + 1,
+                                     verify_native_receipt=verify_fixture), ReviewInputError,
+          "transport_receipt_unverified", attribute="diagnostic")
+    _check(recovery.observe(grant) == ("pending", None), "review_unverified_receipt_applied")
+    recovery.reconcile(grant, receipt, output_bytes=response_size, verify_native_receipt=verify_fixture)
     _check(
         receipt.identity == ("review", grant.binding)
         and journal.observe(grant) == ("response_received", receipt.to_json())
