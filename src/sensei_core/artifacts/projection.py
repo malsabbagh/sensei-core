@@ -43,7 +43,7 @@ def _projections(graph):
 
 def project_graphs(graphs, *, grant, roots):
     """Use freshly authorized K1/K2 results. Never widen a graph's access."""
-    from ..knowledge._records import Graph, digest
+    from ..knowledge._records import EXTRACTOR_VERSION, RESOLUTION_VERSION, Graph, digest
 
     paths = grants(grant, reader=False)
     check(type(graphs) is dict and graphs.keys() == paths.keys(), "denied")
@@ -60,7 +60,11 @@ def project_graphs(graphs, *, grant, roots):
         check(graph.identity == digest(asdict(replace(graph, identity=""))), "stale")
         snap = graph.snapshot
         check((snap.commit, snap.tree) == (pin["commit"], pin["tree"]), "stale")
-        check(snap.extractor_version == 1 and snap.resolution_version == 1, "incompatible")
+        check(
+            snap.extractor_version == EXTRACTOR_VERSION
+            and snap.resolution_version == RESOLUTION_VERSION,
+            "incompatible",
+        )
         check(snap.scope_digest == digest(sorted(paths[repo])), "denied")
         represented = {file.path for file in graph.files}
         check(represented <= paths[repo], "denied")

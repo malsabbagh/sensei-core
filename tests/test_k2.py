@@ -52,6 +52,19 @@ class IndexFixture(unittest.TestCase):
 
 
 class IndexTests(IndexFixture):
+    def test_old_resolver_cannot_supply_a_graph_hit(self):
+        with (
+            patch("sensei_core.knowledge.index.RESOLUTION_VERSION", 1),
+            patch("sensei_core.knowledge._extract.RESOLUTION_VERSION", 1),
+        ):
+            self.assertEqual(self.call().report["status"], "stored")
+            self.assertEqual(self.call(inspect)["status"], "hit")
+        self.assertEqual(self.call(inspect)["reason"], "cache_absent")
+        rebuilt = self.call()
+        self.assertEqual(rebuilt.report["status"], "stored")
+        self.assertEqual(rebuilt.graph.snapshot.resolution_version, 2)
+        self.assertEqual(self.call().report["status"], "hit")
+
     def test_read_only_status_and_cold_warm_rebuild_parity(self):
         self.assertEqual(self.call(inspect)["reason"], "cache_absent")
         self.assertFalse(self.parent.exists())

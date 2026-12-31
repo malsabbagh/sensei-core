@@ -7,7 +7,8 @@ from dataclasses import asdict, dataclass
 from hashlib import sha256
 
 EXTRACTOR_VERSION = 1
-RESOLUTION_VERSION = 1
+# Version 1 could attribute package re-exports to a same-named sibling.
+RESOLUTION_VERSION = 2
 
 
 def digest(value):

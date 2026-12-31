@@ -381,6 +381,9 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(result["status"], "incomplete")
         with self.assertRaises(SnapshotError):
             project(replace(graph, gaps=()))
+        old = replace(graph, identity="", snapshot=replace(graph.snapshot, resolution_version=1))
+        with self.assertRaisesRegex(SnapshotError, "incompatible"):
+            project(replace(old, identity=digest(asdict(old))))
         bad = replace(
             graph,
             identity="",
