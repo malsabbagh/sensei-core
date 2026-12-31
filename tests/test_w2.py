@@ -249,6 +249,34 @@ class WorkspaceTests(unittest.TestCase):
         self.flush()
         self.assert_outcome(self.verify(), "missing_evidence", "required_output_missing", 6)
 
+    def test_derived_ref_requires_trusted_producer_and_current_subject(self):
+        derived = self.artifact(b'{"derived":"synthetic"}', classification="derived_view")
+        derived.update(producer="code-sensei", producer_run_id="foreign-run", subject_ref="d" * 64)
+        self.checkpoint["input_refs"].append(derived)
+        self.flush()
+        self.assert_outcome(self.verify(), "invalid", "untrusted_artifact_producer", 8)
+
+        trusted = (("code-sensei", "foreign-run"),)
+        self.assert_outcome(self.verify(trusted_producers=trusted), "stale", "artifact_subject_changed", 3)
+        derived["subject_ref"] = SUBJECT
+        self.flush()
+        self.assert_outcome(self.verify(trusted_producers=trusted), "verified", "terminal_export_verified", 0)
+
+    def test_missing_derived_blob_is_excluded_from_verified_output_evidence(self):
+        derived = self.artifact(b'{"derived":"synthetic"}', classification="derived_view")
+        (self.run / derived["relative_path"]).unlink()
+        self.checkpoint["output_refs"].append(derived)
+        self.flush()
+        report = self.verify()
+        self.assert_outcome(report, "verified", "terminal_export_verified", 0)
+        self.assertEqual(report["artifacts_verified"], 2)
+
+        self.checkpoint["output_refs"] = [derived]
+        self.flush()
+        report = self.verify()
+        self.assert_outcome(report, "missing_evidence", "required_output_missing", 6)
+        self.assertEqual(report["artifacts_verified"], 1)
+
     def test_freshness_subject_revision_and_independent_identity(self):
         self.assert_outcome(self.verify(revision=2), "stale", "stage_revision_changed", 3)
         self.assert_outcome(self.verify(subject_ref="d" * 64), "stale", "subject_changed", 3)

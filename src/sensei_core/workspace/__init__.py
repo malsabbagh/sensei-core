@@ -275,9 +275,9 @@ def _verify_refs(fd, doc, trusted):
         for ref in doc[key]:
             v1.validate_artifact(ref)
             require((ref["producer"], ref["producer_run_id"]) in trusted, "untrusted_artifact_producer")
+            require(ref["subject_ref"] == doc["subject_ref"], "artifact_subject_changed", "stale")
             if ref["classification"] == "derived_view":
                 continue
-            require(ref["subject_ref"] == doc["subject_ref"], "artifact_subject_changed", "stale")
             digest = ref["sha256"]
             size_and_media = (ref["bytes"], ref["media_type"].lower())
             if digest in checks:

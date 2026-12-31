@@ -2,7 +2,7 @@
 
 Core reads the workspace root, a selected run manifest and a selected
 checkpoint envelope. A verified result covers the local export and its
-referenced bytes. The owning product controls current state, access,
+referenced immutable evidence bytes. The owning product controls current state, access,
 approvals, recovery, and any external effect.
 
 Workspace v1 follows the Manager contract in
@@ -49,9 +49,12 @@ provide no atomic snapshot spanning multiple files or changes after inspection.
 
 The selected manifest binds local references to the product, repository and
 native run. A foreign reference needs an independently vetted exact
-`--trust-producer PRODUCT=RUN_ID` input. The bytes still have to exist beneath
-the selected run and bind the checkpoint subject. An artifact digest
-establishes byte integrity. Provenance authentication and trust in the
+`--trust-producer PRODUCT=RUN_ID` input. Every reference, including a
+`derived_view`, must match the checkpoint subject. Immutable evidence bytes
+must exist beneath the selected run and match their artifact digests.
+`artifacts_verified` counts unique evidence blobs whose bytes passed verification.
+Derived views are disposable and excluded from that count, byte verification
+and required output evidence. Provenance authentication and trust in the
 workspace copy remain with the operator and native product.
 
 ## Diagnostics and recovery
