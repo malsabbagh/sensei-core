@@ -23,7 +23,8 @@ establishes a policy contradiction only when all its evidence is verified.
 Set `native_outcome="hold"` to preserve an independent product denial.
 Set `native_outcome="no_change"` only for an existing fix the product
 verified. Core also requires covered evidence of kind `existing_fix` and
-coverage of every mandatory obligation for a no-change result.
+coverage of every mandatory obligation for a no-change result. Validation
+also checks any supplied selection references against current evidence.
 
 Core reserves every mandatory item once in obligation order, even when its
 ID is missing from the ranking. It then considers the remaining ranked
@@ -45,16 +46,17 @@ validation so the product can apply its current scope and integrity checks.
 1. Call `select(request, measure_preview=...)`. Use a fresh isolated
    sanitizer for each preview trial. If exact preview measurement is
    unavailable, omit the callback. Represent unknown plan, schema or
-   diagnostic components as `None` in `StageData`. Selection then uses
-   only the verified evidence and raw limits. A feasible selection remains
-   provisional until final validation.
+   diagnostic components as `None` in `StageData`. Without a measurement,
+   the result marks the wire budget as unmeasured. Ranked optional candidates
+   in that preview have passed the raw limits and still need exact wire checks.
 2. Rebuild `StageRequest` from the current product grant, evidence,
    obligations, stage data and route. Call
    `validate(current_request, preview, measure_final=...)` immediately
    before sending. Use the live task sanitizer and the complete encoded
-   wire. For independent validation without a preview, supply the exact
-   ordered tuple of `SelectionRef` values. Core checks scope, coverage,
-   full digests and limits again.
+   wire. When a deferred component becomes known, generate a new preview
+   for the completed request or validate an exact, ordered tuple of
+   `SelectionRef` values independently. Core checks scope, coverage, full
+   digests and limits again.
 3. Use `result.wire` only on `ready`, together with the product's native
    approval and sealed final-boundary output. End the stage on `hold`
    or `no_change`. A `provisional` result requires the remaining data
