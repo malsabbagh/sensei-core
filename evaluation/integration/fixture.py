@@ -8,7 +8,7 @@ from math import prod
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .contract import CHECKS, EFFECTS, OUTCOMES, PRODUCTS, SCHEMA, canonical, digest
+from .contract import CHECKS, EFFECTS, OUTCOMES, PRODUCTS, SCHEMA, canonical, digest, require
 
 LAYERS = ("gateway", "service", "client")
 LIMIT = 3
@@ -280,19 +280,19 @@ def _case(root, product, scenario, shared_facts, privacy):
     hold = corrupt_held and restarted_owner.recover() is None
     restored = owners["rollback"].run(*args, local, fixture_original, inputs,
                                      parse_count=1, **options)
-    checks = dict.fromkeys(CHECKS, True)
-    checks.update(
-        independent_source_verified=integrated["covered"] == standalone["covered"],
-        policy_preserved=integrated["operation"] == standalone["operation"],
-        receipt_attributed=replayed == integrated["receipt"],
-        isolated_state=len({owner.root.stat().st_ino for owner in owners.values()}) == len(owners),
-        cold_warm_parity=integrated["receipt"] == standalone["receipt"],
-        cache_eviction=not cache.exists() and restarted == integrated["receipt"],
-        missing_receipt_hold=hold,
-        rollback=restored == standalone,
-        transport_canaries=privacy[0] and privacy[1] == 0,
-        no_shared_authority=not (root / "intent.json").exists(),
-    )
+    checks = {
+        "independent_source_verified": integrated["covered"] == standalone["covered"],
+        "policy_preserved": integrated["operation"] == standalone["operation"],
+        "receipt_attributed": replayed == integrated["receipt"],
+        "isolated_state": len({owner.root.stat().st_ino for owner in owners.values()}) == len(owners),
+        "cold_warm_parity": integrated["receipt"] == standalone["receipt"],
+        "cache_eviction": not cache.exists() and restarted == integrated["receipt"],
+        "missing_receipt_hold": hold,
+        "rollback": restored == standalone,
+        "transport_canaries": privacy[0] and privacy[1] == 0,
+        "no_shared_authority": not (root / "intent.json").exists(),
+    }
+    require(checks.keys() == set(CHECKS), "fixture_check_set_mismatch")
     return {
         "scenario": scenario, "evidence": "fixture_only", "inputs": inputs, "checks": checks,
         "standalone": standalone, "integrated": integrated,
