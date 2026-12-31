@@ -134,6 +134,54 @@ class Settings(unittest.TestCase):
                 )
             with self.assertRaisesRegex(ConfigError, "missing_provider"):
                 resolve(invocation={key: "orphan"})
+            with self.assertRaisesRegex(ConfigError, "missing_provider"):
+                resolve(
+                    profile=self.write(self.profile, **{key: CANARY}),
+                    invocation={"provider": "late"},
+                )
+
+    def test_credentials_follow_only_an_explicit_destination(self):
+        changed = {"endpoint_ref": CANARY}
+        for original in ({}, {"endpoint_ref": "old"}):
+            self.write(self.profile, provider="fixture", credential_ref="demo", **original)
+            with self.assertRaisesRegex(ConfigError, "endpoint_conflict"):
+                resolve(profile=self.profile, invocation=changed)
+            result = self.cli(
+                "--profile",
+                self.profile,
+                environment={"SENSEI_CORE_SETTINGS": json.dumps(changed)},
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(json.loads(result.stderr), {"error": "endpoint_conflict"})
+            rebound = resolve(
+                profile=self.profile, invocation={**changed, "credential_ref": "replacement"}
+            )
+            self.assertEqual(rebound.credential_ref, "replacement")
+            self.assertEqual(rebound.explain()["sources"]["credential_ref"], ["invocation"])
+            self.assertNotEqual(
+                rebound.explain()["digest"], resolve(profile=self.profile).explain()["digest"]
+            )
+        same = resolve(profile=self.profile, invocation={"endpoint_ref": "old"})
+        self.assertEqual(same.credential_ref, "demo")
+
+    def test_project_scope_intersects_physical_directories(self):
+        allowed = self.base / "allowed"
+        allowed.mkdir()
+        other = self.base / "other"
+        other.mkdir()
+        (allowed / "alias").symlink_to(other, target_is_directory=True)
+        self.write(self.profile, read_roots=["../allowed"])
+        self.write(self.project, read_roots=["allowed/alias", "allowed/child"])
+        plan = resolve(profile=self.profile, project=self.project, base=other)
+        self.assertEqual(plan.read_roots, (allowed / "child",))
+
+    def test_duplicate_cli_sources_cannot_drop_a_restriction(self):
+        for option in ("--settings", "--profile", "--project"):
+            first = '{"allow_network":false}' if option == "--settings" else CANARY
+            result = self.cli(option, first, option, '{"allow_network":true}')
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, "")
+            self.assertNotIn("allow_network", result.stderr)
 
     def test_validation_precedes_effects(self):
         invalid = [
@@ -179,9 +227,11 @@ class Settings(unittest.TestCase):
         )
 
     def test_cli_and_redacted_fingerprint(self):
-        self.write(self.profile, state_root="internal", provider=CANARY, credential_ref=CANARY)
+        self.write(self.profile, state_root="internal", provider=CANARY)
         env = {
-            "SENSEI_CORE_SETTINGS": json.dumps({"endpoint_ref": CANARY, "budget_units": 5}),
+            "SENSEI_CORE_SETTINGS": json.dumps(
+                {"endpoint_ref": CANARY, "credential_ref": CANARY, "budget_units": 5}
+            ),
             "UNRELATED_SECRET": CANARY,
         }
         args = {"profile": self.profile, "environment": env, "invocation": {"budget_units": 1}}
@@ -204,6 +254,7 @@ class Settings(unittest.TestCase):
         for result in (
             self.cli("--profile", self.profile),
             self.cli("--settings", CANARY),
+            self.cli("--settings", "null"),
             self.cli(environment={"SENSEI_CORE_SETTINGS": '{"' + CANARY + '":true}'}),
         ):
             self.assertEqual(result.returncode, 1)

@@ -20,8 +20,10 @@ No paths, aliases, JSON fragments or variable values appear in diagnostics.
 
 ## Composition
 
-Each document is a JSON object limited to 65,536 UTF-8 bytes. Unknown and
-duplicate keys are errors. In increasing precedence, the layers are defaults,
+Each document must be a JSON object limited to 65,536 UTF-8 bytes. Explicit
+`null`, unknown keys and duplicate keys are errors. Pass each of `--profile`,
+`--project` and `--settings` at most once to avoid replacing an earlier
+restriction. In increasing precedence, the layers are defaults,
 operator profile, project suggestions, `SENSEI_CORE_SETTINGS` JSON and explicit
 `--settings` JSON. File paths in settings resolve against the physical file's
 directory. Other paths resolve from the invocation directory or library `base`.
@@ -32,7 +34,7 @@ reviewed file and location, and recheck both before using any resolved path.
 | Setting | Rule |
 | --- | --- |
 | `provider` | Last operator selection wins. A different provider after binding an endpoint or credential is a conflict. Start a new plan with a consistent profile. |
-| `endpoint_ref`, `credential_ref` | Opaque product aliases bound to a provider. Projects can supply none of the three routing keys, even when trusted. |
+| `endpoint_ref`, `credential_ref` | Opaque product aliases. Select a provider in the same or an earlier layer. Projects cannot supply routing keys, even when trusted. |
 | `state_root` | Nonempty path. Last permitted source wins. Resolution creates nothing. |
 | `read_roots` | List of up to 64 directories. Intersect all supplied scopes by path components, keep narrower descendants and collapse redundant roots. Empty denies all. |
 | `budget_units` | Integer from 0 to 2^53−1. Minimum of supplied caps in the same product-defined unit. Zero forbids spending. |
@@ -48,6 +50,19 @@ Provider, endpoint and credential aliases permit an ASCII letter followed
 by up to 95 ASCII letters, digits, underscores, dots or hyphens. Supply only
 names from the product's registry. Never pass secret values or raw URLs.
 Only the product can look up a reference. Core reads no credential variables.
+
+A credential reference stays bound to the chosen destination, including the
+provider's default endpoint. Changing that destination while inheriting the
+old reference fails with `endpoint_conflict`. To switch destinations under
+the same provider, explicitly select both aliases together in the new layer.
+For example, the following invocation selects a synthetic endpoint and
+credential reference together. The product must still verify the pairing.
+
+```sh
+sensei-core config explain --json \
+  --profile src/sensei_core/config/fixtures/profile.json \
+  --settings '{"endpoint_ref":"second","credential_ref":"second_demo"}'
+```
 
 ```python
 from sensei_core.config import resolve

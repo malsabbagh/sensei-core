@@ -1,5 +1,6 @@
 """Resolve local plan settings without opening a credential or authorizing execution."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -72,7 +73,10 @@ def _parse(raw):
     try:
         if not isinstance(raw, str) or len(raw.encode("utf-8")) > _MAX_BYTES:
             raise ConfigError("invalid_document")
-        return json.loads(raw, object_pairs_hook=_unique)
+        settings = json.loads(raw, object_pairs_hook=_unique)
+        if not isinstance(settings, dict):
+            raise ConfigError("invalid_document")
+        return settings
     except ConfigError:
         raise
     except (ValueError, RecursionError):
@@ -154,6 +158,27 @@ def _validate(settings, source, origin, trusted_project):
     return fields
 
 
+def _check_route(selected, fields):
+    """Prevent implicit rebinding of aliases across operator layers."""
+    if not fields.get("provider", selected["provider"]) and (
+        "endpoint_ref" in fields or "credential_ref" in fields
+    ):
+        raise ConfigError("missing_provider")
+    if (
+        "provider" in fields
+        and selected["provider"] not in (None, fields["provider"])
+        and (selected["endpoint_ref"] or selected["credential_ref"])
+    ):
+        raise ConfigError("provider_conflict")
+    if (
+        "endpoint_ref" in fields
+        and fields["endpoint_ref"] != selected["endpoint_ref"]
+        and selected["credential_ref"]
+        and "credential_ref" not in fields
+    ):
+        raise ConfigError("endpoint_conflict")
+
+
 def resolve(
     *,
     profile=None,
@@ -189,12 +214,7 @@ def resolve(
     sources = {k: [] for k in sorted(_KEYS)}
     for source, data, origin in layers:
         fields = _validate(data, source, origin, trust_project)
-        if (
-            "provider" in fields
-            and selected["provider"] not in (None, fields["provider"])
-            and (selected["endpoint_ref"] or selected["credential_ref"])
-        ):
-            raise ConfigError("provider_conflict")
+        _check_route(selected, fields)
         for key, value in fields.items():
             previous = selected[key]
             if key in _LIMITS:
@@ -210,8 +230,6 @@ def resolve(
                 sources[key] = [source]
             selected[key] = value
 
-    if not selected["provider"] and (selected["credential_ref"] or selected["endpoint_ref"]):
-        raise ConfigError("missing_provider")
     for name, fallback in (
         ("read_roots", ()),
         ("allow_network", False),
@@ -242,12 +260,23 @@ def _explain(args):
     return 0
 
 
+class _SingleSource(argparse.Action):
+    """Repeated flags must not discard the earlier source or its restrictions."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest) is not None:
+            parser.error("duplicate configuration source")
+        setattr(namespace, self.dest, values)
+
+
 def add_cli(commands):
     config = commands.add_parser("config", help="Inspect plan settings")
     explain = config.add_subparsers(required=True).add_parser("explain")
     explain.add_argument("--json", action="store_true", required=True)
-    explain.add_argument("--profile", help="Operator profile JSON")
-    explain.add_argument("--project", help="Repository suggestions JSON")
+    explain.add_argument("--profile", action=_SingleSource, help="Operator profile JSON")
+    explain.add_argument("--project", action=_SingleSource, help="Repository suggestions JSON")
     explain.add_argument("--trust-project", action="store_true", help="Allow a project state path")
-    explain.add_argument("--settings", help="Explicit settings JSON, references only")
+    explain.add_argument(
+        "--settings", action=_SingleSource, help="Explicit settings JSON, references only"
+    )
     explain.set_defaults(handler=_explain)
