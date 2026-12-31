@@ -167,35 +167,66 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_terminal_replay_and_cache_miss_leave_inputs_identical(self):
         before = inventory(self.base)
-        activity = {"armed": False}
+        armed = False
+        violations = []
+        mutations = {
+            "os.chflags", "os.chmod", "os.chown", "os.link", "os.mkdir", "os.remove",
+            "os.removexattr", "os.rename", "os.rmdir", "os.setxattr", "os.symlink",
+            "os.truncate", "os.utime",
+        }
+        write_flags = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 
         def audit(event, args):
-            if not activity["armed"]:
+            if not armed:
                 return
             if event == "open":
                 path, _, flags = args
-                if isinstance(path, (str, bytes, os.PathLike)):
-                    self.assertNotIn("native.sqlite", os.fsdecode(path))
-                self.assertFalse(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC))
-            elif event.startswith(("socket.", "subprocess.", "os.exec", "os.spawn", "sqlite3.")):
-                self.fail(f"Unexpected runtime activity: {event}")
+                native = isinstance(path, (str, bytes, os.PathLike)) and "native.sqlite" in os.fsdecode(path)
+                if not native and not flags & write_flags:
+                    return
+            elif event not in mutations and not event.startswith(
+                ("socket.", "subprocess.", "os.exec", "os.spawn", "sqlite3."),
+            ):
+                return
+            violations.append(event)
+            self.fail(f"Unexpected runtime activity: {event}")
+
+        def guarded(operation, *args, **kwargs):
+            nonlocal armed
+            try:
+                armed = True
+                return operation(*args, **kwargs)
+            finally:
+                armed = False
+                self.assertEqual(before, inventory(self.base))
 
         sys.addaudithook(audit)
-        try:
-            activity["armed"] = True
-            report = self.inspect()
-            one = self.verify(native_identity=IDENTITY, subject_ref=SUBJECT, revision=1)
-            two = self.verify(native_identity=IDENTITY, subject_ref=SUBJECT, revision=1)
-            self.assertTrue(doctor_workspace(self.root)["secure_reader_available"])
-        finally:
-            activity["armed"] = False
+        target = self.root / "workspace.v1.json"
+        moved = self.root / "moved.json"
+        for operation, event, args in (
+            (os.rename, "os.rename", (target, moved)),
+            (os.replace, "os.rename", (target, moved)),
+            (os.unlink, "os.remove", (target,)),
+            (os.chmod, "os.chmod", (target, 0o400)),
+        ):
+            with self.subTest(operation=operation.__name__):
+                with self.assertRaisesRegex(AssertionError, f"Unexpected runtime activity: {event}"):
+                    guarded(operation, *args)
+                self.assertIn(event, violations)
+                violations.clear()
+
+        report = guarded(self.inspect)
+        pins = {"native_identity": IDENTITY, "subject_ref": SUBJECT, "revision": 1}
+        one = guarded(self.verify, **pins)
+        two = guarded(self.verify, **pins)
+        self.assertTrue(guarded(doctor_workspace, self.root)["secure_reader_available"])
+        self.assertEqual(violations, [])
         self.assert_outcome(report, "verified", "run_manifest_verified", 0)
         self.assertEqual(report["cache"], "missing")
         self.assert_outcome(one, "verified", "terminal_export_verified", 0)
         self.assertEqual(one["next_step"], "native_replay_check")
         self.assertEqual(one["artifacts_verified"], 2)
         self.assertEqual(one, two)
-        self.assertEqual(before, inventory(self.base))
 
     def test_absent_peers_and_standalone_doctor(self):
         report = inspect_workspace(self.root)
@@ -375,16 +406,37 @@ class WorkspaceTests(unittest.TestCase):
     def test_read_checks_the_named_entry_again_before_opening_a_stream(self):
         from sensei_core.workspace import _read
 
+        if not _read.supported():
+            self.skipTest("descriptor-based reads unavailable")
         target = self.run / self.receipt["relative_path"]
-        other = self.run / self.input["relative_path"]
+        replacement = (self.run / self.input["relative_path"]).stat()
         parent = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
         self.addCleanup(os.close, parent)
+        real_open, real_stat = os.open, os.stat
+        opened = rechecked = False
+
+        def open_entry(path, *args, **kwargs):
+            nonlocal opened
+            fd = real_open(path, *args, **kwargs)
+            if path == target.name and kwargs.get("dir_fd") == parent:
+                opened = True
+            return fd
+
+        def stat_entry(path, *args, **kwargs):
+            nonlocal rechecked
+            if opened and path == target.name and kwargs.get("dir_fd") == parent:
+                rechecked = True
+                return replacement
+            return real_stat(path, *args, **kwargs)
+
         with (
-            patch.object(_read.os, "stat", side_effect=[target.stat(), other.stat()]),
+            patch.object(_read.os, "open", side_effect=open_entry),
+            patch.object(_read.os, "stat", side_effect=stat_entry),
             patch.object(_read.os, "fdopen", wraps=os.fdopen) as stream,
             self.assertRaises(_read.Refusal) as refusal,
         ):
             _read.read_file(parent, target.name, missing="artifact_missing")
+        self.assertTrue(rechecked, "named entry was not rechecked after descriptor open")
         self.assertEqual(refusal.exception.status, "incomplete")
         self.assertEqual(refusal.exception.reason, "evidence_changed_during_read")
         stream.assert_not_called()
