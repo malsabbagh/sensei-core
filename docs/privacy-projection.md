@@ -82,3 +82,6 @@ recognizer. Check the complete assembled request at the final boundary.
 
 To roll back this optional path, disable its caller integration and keep
 the product's existing filters and independent checks.
+
+Use the [final boundary](privacy-boundary.md) for actual transport or
+shared persistence.
