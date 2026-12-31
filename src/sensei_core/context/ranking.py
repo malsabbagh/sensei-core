@@ -96,7 +96,13 @@ _ROLE_ADJUSTMENT = {
     "review": (1, 0, 3, 0, 0),
     "test_design": (0, 4, 0, 0, 0),
 }
-_MAX_BUDGET = RankBudget(1024, 64, 8, 64, 1024)
+_MAX_BUDGET = {
+    "max_optional": 1024,
+    "max_seeds": 64,
+    "max_distance": 8,
+    "max_fanout": 64,
+    "max_visits": 1024,
+}
 _DEFAULT_SIGNALS = TaskSignals()
 
 
@@ -312,9 +318,10 @@ def rank_evidence(
         raise ValueError("invalid_rank_policy")
     if type(graph) is not Graph:
         raise ValueError("invalid_rank_graph")
-    if type(budget) is not RankBudget or any(
-        type(value) is not int or not int(name != "max_optional") <= value <= getattr(_MAX_BUDGET, name)
-        for name, value in vars(budget).items()
+    if (
+        type(budget) is not RankBudget or vars(budget).keys() != _MAX_BUDGET.keys()
+        or any(type(value) is not int or not int(name != "max_optional") <= value <= _MAX_BUDGET[name]
+               for name, value in vars(budget).items())
     ):
         raise ValueError("invalid_rank_budget")
     if type(task) is not str or len(task) > 8192 or type(signals) is not TaskSignals or not all(
