@@ -32,7 +32,7 @@ from sensei_core.knowledge.enrichment import (
     validate_annotation,
 )
 from sensei_core.privacy import Boundary, PrivacySession
-from sensei_core.providers.api import Admission, HostGrant, HttpReply
+from sensei_core.providers.api import Admission, HostGrant, HttpReply, submit
 from sensei_core.usage import UsageError
 from sensei_core.usage.budget import BudgetPolicy, LedgerState, Reservations, Resources
 
@@ -349,6 +349,52 @@ class EnrichmentTests(unittest.TestCase):
                 self.assertEqual(memory.state.reservations[0].state, expected_state)
                 self.assertEqual(ledger.inspect().held.calls, int(expected_state != "released"))
                 self.assertFalse(host.sends)
+
+    def test_budget_failure_after_grant_consumption_preserves_no_send(self):
+        plan = self.plan()
+        for release_error, state in ((None, "released"), (OSError("private ledger outage"), "reserved")):
+            with self.subTest(state=state), PrivacySession() as task:
+                boundary = Boundary(task)
+                host = FakeHost()
+                memory = MemoryLedger()
+                ledger = Reservations(memory, authority="review")
+                request = self.grant_request(plan, boundary, host)
+                grant = request["grant"]
+                consumed = {(grant.operation_id, grant.attempt)}
+                before_begin = []
+
+                def fail_begin(key, *, before_begin=before_begin, host=host, memory=memory):
+                    before_begin.append((key, set(host.consumed), memory.state.reservations[0].state))
+                    raise UsageError("budget_exceeded")
+
+                with (
+                    patch.object(ledger, "begin_dispatch", side_effect=fail_begin),
+                    patch.object(ledger, "release", wraps=ledger.release, side_effect=release_error) as release,
+                ):
+                    if release_error is None:
+                        result = self.invoke(plan, boundary, host, ledger, **request)
+                        self.assertEqual((result.state, result.reason), ("not_sent", "transport_before_send"))
+                    else:
+                        with self.assertRaisesRegex(EnrichmentError, "^enrichment_budget_hold$"):
+                            self.invoke(plan, boundary, host, ledger, **request)
+                release.assert_called_once_with("reservation")
+                self.assertEqual(before_begin, [("reservation", consumed, "reserved")])
+                self.assertFalse(host.sends)
+                self.assertEqual(memory.state.reservations[0].state, state)
+                budget = ledger.inspect()
+                self.assertEqual(
+                    (budget.in_flight, budget.spent.calls, budget.held.calls), (0, 0, int(state == "reserved")),
+                )
+
+                replay = submit(boundary, route=self.config.route, host=host, **request)
+                self.assertEqual((replay.state, replay.reason), ("not_sent", "grant_unavailable"))
+                self.assertEqual(host.consumed, consumed)
+                self.assertFalse(host.sends)
+                with self.assertRaisesRegex(UsageError, "^dispatch_conflict$"):
+                    ledger.reserve(
+                        "other-reservation", dispatch=grant.operation_id, product="review",
+                        requested=self.config.ceiling, currency=self.config.currency,
+                    )
 
     def test_synthetic_held_out_comparison_and_required_evidence_independence(self):
         plan = self.plan()
