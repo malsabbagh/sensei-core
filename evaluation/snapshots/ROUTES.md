@@ -18,8 +18,9 @@ preflight. Manager builds its native capability request and checks a bound
 planner intent. QA resolves a stage inside its route boundary and rechecks
 the compatibility pin. Review packs its native primary request, then verifies
 the exact wire route and output limit before consuming a one-use grant.
-Both endpoint drift and an encoder whose output limit changed leave the
-journal unclaimed. Core also refuses a changed
+Endpoint drift, an encoder whose output limit changed and an expired
+review deadline each leave the journal unclaimed. The same grant then
+succeeds with five seconds left on the fixture clock. Core also refuses a changed
 destination for each native policy. The provider profiles and endpoints are
 synthetic. This is evidence of local admission and receipt compatibility.
 Live dispatch, model equivalence, account policy and provider qualification

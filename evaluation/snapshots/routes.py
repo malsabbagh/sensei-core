@@ -320,10 +320,11 @@ def _review(core, directory):
     adapted = AdaptedDispatch(native_policy, request, grant, journal, lambda current: current == grant,
                               adapter=adapter)
 
-    def claim(selected, *, effective_request=native_request):
+    def claim(selected, *, effective_request=native_request, seconds_left=5.0):
         adapted.claim(
             selected, provider=provider, native_request=effective_request,
             packet_digest=packet_digest, response_bytes=_BYTES, stage=_STAGE,
+            remaining_seconds=lambda: seconds_left,
         )
 
     _held(lambda: claim(replace(wire, endpoint=wire.endpoint + "/changed")), ReviewInputError,
@@ -331,6 +332,8 @@ def _review(core, directory):
     changed_request = replace(native_request, max_output_tokens=64)
     _held(lambda: claim(wire, effective_request=changed_request), ReviewInputError,
           "transport_route_denied", attribute="diagnostic")
+    _held(lambda: claim(wire, seconds_left=0.0), ReviewInputError,
+          "deadline_exceeded", attribute="diagnostic")
     _check(journal.observe(grant) == ("unclaimed", None), "review_drift_claimed_intent")
     claim(wire)
     tokens = normalize_usage(prompt=100, output=50, total=150, cached=20, reasoning=10,
