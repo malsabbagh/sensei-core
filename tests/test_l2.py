@@ -250,3 +250,30 @@ class TransportTests(unittest.TestCase):
             result = submit(boundary, **options)
             self.assertEqual((result.state, result.reason), ("not_sent", "credential_unavailable"))
             self.assertEqual(host.sends, [])
+
+
+    def test_request_validation_retains_strict_flags_and_route_caps(self):
+        with PrivacySession() as task:
+            boundary, host = Boundary(task), FakeHost()
+            for profile, payload, reason in (
+                ("chat-completions", wire("chat-completions") | {"temperature": False}, "invalid_temperature"),
+                ("ollama-chat", wire("ollama-chat") | {"options": {"num_predict": 40, "temperature": True}},
+                 "invalid_temperature"),
+                ("chat-completions", wire("chat-completions") | {"reasoning_effort": None},
+                 "request_reasoning_mismatch"),
+                ("chat-completions", wire("chat-completions") | {"max_tokens": True}, "output_budget_required"),
+                ("ollama-chat", wire("ollama-chat") | {"stream": 0}, "streaming_unsupported"),
+            ):
+                with self.subTest(reason=reason):
+                    result = submit(boundary, **scenario(boundary, host, profile=profile, payload=payload))
+                    self.assertEqual((result.state, result.reason), ("not_sent", reason))
+            options = scenario(boundary, host, schemas=True)
+            route = options["route"]
+            inconsistent = replace(route, profile=replace(route.profile, schemas=False))
+            options.update(route=inconsistent, grant=replace(options["grant"], route=inconsistent))
+            result = submit(boundary, **options)
+            self.assertEqual((result.state, result.reason), ("not_sent", "unsupported_api_profile"))
+            options = scenario(boundary, host, admission=replace(ADMISSION, max_output_tokens=101))
+            result = submit(boundary, **options)
+            self.assertEqual((result.state, result.reason), ("not_sent", "admission_exceeds_route"))
+        self.assertEqual(host.events, [])

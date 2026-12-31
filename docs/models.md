@@ -42,8 +42,11 @@ the requested options and the category of each setting's source. A host
 should declare CLI executables as absolute paths and set `requires_network`
 according to its own configured invocation. API endpoints use HTTPS or a
 literal loopback HTTP address. Each API profile requires an exact approved
-origin in normalized form, with the default port omitted. Core performs
-syntactic checks and leaves connection-level enforcement to the product.
+origin. Policy origins contain only the scheme, host and optional port.
+Core normalizes case and default ports, and verifies the declared endpoint
+origin against its URL. Executable allowlists use normalized absolute paths.
+Core performs syntactic checks and leaves connection-level enforcement to
+the product.
 
 Select a declared reasoning option, or omit it for the product to apply its
 own configured behavior. `--schemas` and `--tools` require those capabilities.
@@ -60,8 +63,9 @@ a new absolute file path in an existing private directory. The POSIX directory
 must have mode 0700, be owned by the caller and have a physical path outside
 source repositories. The default action previews the resolved selection.
 Repeat the same command with `--apply PREVIEW_ID` to create the selection with
-mode 0600. Keep the preview ID local. The operation publishes a complete new
-file and refuses to replace an existing file, including a symlink. Use
+mode 0600. Keep the preview ID local. It binds the resolved route options,
+exact selection bytes and target directory identity and metadata. Preview
+again if the directory changes. The operation publishes a complete new file and refuses to replace an existing file, including a symlink. Use
 `--selection` in a subsequent `models explain`, along with the same explicit
 operator policy and registry, to read the selection. The file holds public
 model and invocation options. Registry trust, credentials, operator settings

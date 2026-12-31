@@ -98,6 +98,8 @@ else:
     ]
 if mode == "drift":
     rows[-1] = {"type": "tool.call"}
+if mode == "missing-tool-count":
+    del rows[-1]["stats"]["tool_calls"]
 if mode == "invalid":
     print("{broken")
     raise SystemExit(0)
@@ -278,7 +280,13 @@ class NativeTests(unittest.TestCase):
             with self.subTest(provider=provider), PrivacySession() as session:
                 boundary = Boundary(session, native_routes=("fixture",))
                 grant, host = self.grant(boundary, provider)
-                with patch.dict(os.environ, {"GEMINI_API_KEY": "synthetic-parent-only"}):
+                with patch.dict(os.environ, {
+                    "GEMINI_API_KEY": "synthetic-parent-only",
+                    "PYTHONPATH": str(self.root / "ambient"),
+                    "TMPDIR": str(self.root),
+                    "PATH": str(self.root / "parent-bin"),
+                    "LANG": "fixture-parent-locale",
+                }):
                     outcome = dispatch(grant, boundary=boundary, host=host)
                 self.assertEqual((outcome.report.state, outcome.report.reason),
                                  ("acknowledged", "response_screened"))
@@ -363,3 +371,52 @@ class NativeTests(unittest.TestCase):
                     os.kill(host.child_pid, 0)
                 self.assertEqual(dispatch(grant, boundary=boundary, host=host).report.state, "unknown")
                 self.assertEqual(host.runs, 1)
+
+
+    def test_missing_gemini_tool_count_is_unknown_after_launch(self):
+        with PrivacySession() as session:
+            boundary = Boundary(session, native_routes=("fixture",))
+            grant, host = self.grant(boundary, "gemini-cli", scenario="missing-tool-count")
+            result = dispatch(grant, boundary=boundary, host=host)
+            replay = dispatch(grant, boundary=boundary, host=host)
+        self.assertEqual((result.report.state, result.report.reason), ("unknown", "invalid_native_output"))
+        self.assertEqual(replay.report.state, "unknown")
+        self.assertEqual(host.runs, 1)
+        self.assertIsNone(result.response)
+        self.assertTrue(result.report.cleanup_verified)
+
+    def test_retained_native_report_requires_verified_terminal_cleanup(self):
+        with PrivacySession() as session:
+            boundary = Boundary(session, native_routes=("fixture",))
+            grant, host = self.grant(boundary)
+            for cleanup in (1, False, True):
+                with self.subTest(cleanup=cleanup):
+                    report = NativeReport(grant.operation_id, "acknowledged", "private host narrative", cleanup)
+                    host.pending[grant.operation_id] = (None, report)
+                    with patch.object(host, "claim", return_value=report):
+                        result = dispatch(grant, boundary=boundary, host=host)
+                    expected = ("acknowledged", "retained_outcome") if cleanup is True else ("unknown", "claim_unconfirmed")
+                    self.assertEqual((result.report.state, result.report.reason), expected)
+                    self.assertNotIn("private", json.dumps(result.to_dict()))
+                    self.assertIsNone(result.response)
+            self.assertEqual(host.runs, 0)
+
+    def test_boundary_mismatch_never_claims_and_failed_settlement_cannot_dispatch_again(self):
+        def mismatched(_boundary, _prepared, *, sink, **_policy):
+            return sink(b"changed", ())
+
+        with PrivacySession() as session:
+            boundary = Boundary(session, native_routes=("fixture",))
+            grant, host = self.grant(boundary)
+            with patch.object(Boundary, "dispatch", autospec=True, side_effect=mismatched):
+                result = dispatch(grant, boundary=boundary, host=host)
+            self.assertEqual((result.report.state, result.report.reason), ("not_sent", "binding_mismatch"))
+            self.assertEqual(host.pending, {})
+            self.assertEqual(host.runs, 0)
+
+            with patch.object(host, "finish", side_effect=OSError):
+                result = dispatch(grant, boundary=boundary, host=host)
+            self.assertEqual((result.report.state, result.report.reason), ("unknown", "settlement_unconfirmed"))
+            replay = dispatch(grant, boundary=boundary, host=host)
+            self.assertEqual(replay.report.state, "unknown")
+            self.assertEqual(host.runs, 1)

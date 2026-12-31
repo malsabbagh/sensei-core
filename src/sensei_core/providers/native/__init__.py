@@ -160,24 +160,31 @@ def _check_files(files):
         raise NativeError("native_workspace_held")
 
 
-def _execute(grant, launch, host, boundary, canceled):
+def _execute(grant, launch, digest, host, boundary, canceled):
     def report(state, reason, clean=False):
         return NativeReport(grant.operation_id, state, reason, clean)
 
-    digest = launch_digest(grant, launch)
-    if canceled():
-        return NativeOutcome(report("not_sent", "canceled", True))
+    try:
+        if canceled():
+            return NativeOutcome(report("not_sent", "canceled", True))
+    except Exception:
+        return NativeOutcome(report("not_sent", "cancellation_unavailable", True))
 
     try:
         retained = host.claim(grant, digest)
     except Exception:
         return NativeOutcome(report("unknown", "claim_unconfirmed"))
     if retained is not None:
-        if type(retained) is not NativeReport or retained.operation_id != grant.operation_id:
+        if (
+            type(retained) is not NativeReport or type(retained.operation_id) is not str
+            or retained.operation_id != grant.operation_id or type(retained.state) is not str
+            or retained.state not in ("unknown", "acknowledged", "not_sent")
+            or type(retained.cleanup_verified) is not bool
+            or (retained.state != "unknown" and not retained.cleanup_verified)
+        ):
             return NativeOutcome(report("unknown", "claim_unconfirmed"))
-        if retained.state not in ("unknown", "acknowledged", "not_sent"):
-            return NativeOutcome(report("unknown", "claim_unconfirmed"))
-        return NativeOutcome(report(retained.state, "retained_outcome", retained.cleanup_verified is True))
+        # Host reasons are untrusted metadata. Replay exposes only the checked state.
+        return NativeOutcome(report(retained.state, "retained_outcome", retained.cleanup_verified))
 
     response = usage = None
     clean = False
@@ -232,6 +239,7 @@ def dispatch(grant: HostGrant, *, boundary: Boundary, host: Host, canceled=lambd
         and _ID.fullmatch(grant.operation_id)
     ) else "unavailable"
     outcome = None
+    claim_possible = False
     try:
         argv = _validate(grant)
         if type(boundary) is not Boundary:
@@ -268,17 +276,23 @@ def dispatch(grant: HostGrant, *, boundary: Boundary, host: Host, canceled=lambd
             raise NativeError("native_isolation_required")
 
         def sink(screened_body, screened_files):
-            nonlocal outcome
+            nonlocal outcome, claim_possible
             if screened_body != launch.stdin or screened_files != launch.files:
-                raise NativeError("binding_mismatch")
-            outcome = _execute(grant, launch, host, boundary, canceled)
+                outcome = NativeOutcome(NativeReport(operation, "not_sent", "binding_mismatch", True))
+                return
+            claim_possible = True
+            outcome = _execute(grant, launch, digest, host, boundary, canceled)
 
         boundary.dispatch(
             grant.packet, channel="native", route=grant.route_alias, attempt=grant.attempt,
             sink=sink, isolated=True,
         )
     except (NativeError, PrivacyError) as error:
-        outcome = NativeOutcome(NativeReport(operation, "not_sent", str(error), True))
+        if not claim_possible:
+            return NativeOutcome(NativeReport(operation, "not_sent", str(error), True))
+        return NativeOutcome(NativeReport(operation, "unknown", "execution_unconfirmed", False))
     except Exception:
-        outcome = NativeOutcome(NativeReport(operation, "not_sent", "admission_unavailable", True))
+        if not claim_possible:
+            return NativeOutcome(NativeReport(operation, "not_sent", "admission_unavailable", True))
+        return NativeOutcome(NativeReport(operation, "unknown", "execution_unconfirmed", False))
     return outcome
