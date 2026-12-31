@@ -12,7 +12,7 @@ from itertools import islice
 from pathlib import Path
 from time import time
 
-from ..state import StateError, _check_location
+from ..state import StateError, _check_location, _exists
 
 if os.name == "posix":
     import fcntl
@@ -85,6 +85,12 @@ def cache_parent(parent, run_root):
     return root
 
 
+def _check_ancestor(fd):
+    _check_location(fd)
+    if _exists(fd, "workspace.v1.json"):
+        raise CacheMiss("unsafe_cache")
+
+
 @contextmanager
 def root_fd(root, *, create=False):
     if os.name != "posix":
@@ -96,13 +102,13 @@ def root_fd(root, *, create=False):
             fd = anchor
             with ExitStack() as stack:
                 for index, part in enumerate(root.parts[1:]):
-                    _check_location(fd)
+                    _check_ancestor(fd)
                     leaf = index == len(root.parts) - 2
                     fd = stack.enter_context(
                         _dir(fd, part, create=create and index >= len(root.parts) - 3,
                              private=leaf)
                     )
-                _check_location(fd)
+                _check_ancestor(fd)
                 yield fd
     except FileNotFoundError:
         raise CacheMiss("cache_absent") from None
