@@ -81,6 +81,25 @@ class Bootstrap(unittest.TestCase):
         self.assertFalse((self.parent / "new").exists())
         self.assertFalse((repo / "nested" / "new").exists())
 
+    def test_single_explicit_destination(self):
+        other = self.parent / "other"
+        code, _, _ = self.invoke("init", "--root", str(self.root), "--root", str(other))
+        self.assertEqual(code, 2)
+        self.assertEqual(list(self.parent.iterdir()), [])
+
+    @unittest.skipUnless(os.name == "posix", "requires directory descriptors")
+    def test_repository_markers_and_bare_repositories(self):
+        for name in (".git", ".hg", ".svn", ".Git"):
+            with self.assertRaisesRegex(StateError, "repository_root"):
+                initialize(str(self.parent / name))
+        self.assertEqual(list(self.parent.iterdir()), [])
+        (self.parent / "objects").mkdir()
+        (self.parent / "HEAD").touch()
+        for dry in (True, False):
+            with self.assertRaisesRegex(StateError, "repository_root"):
+                initialize(str(self.root), dry_run=dry)
+        self.assertFalse(self.root.exists())
+
     def test_permission_failure(self):
         with patch("sensei_core.state.os.mkdir", side_effect=PermissionError("private-canary")):
             self.assertEqual(self.invoke("init", "--root", str(self.root))[0], 1)

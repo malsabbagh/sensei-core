@@ -16,9 +16,9 @@ sensei-core init --dry-run --root "$(pwd -P)/operator-state"
 ```
 
 Run the last command from a physical directory outside any source tree.
-Inspect the result before omitting `--dry-run`. No command automatically chooses
-a root. On POSIX, init creates only the final directory with mode 0700 subject
-to the operator's umask. Existing parents must be accessible and symlink-free.
+Inspect the result before omitting `--dry-run`. Supply exactly one root.
+Repository marker names such as `.git` are reserved. On POSIX, init creates
+only the final directory with mode 0700 subject to the operator's umask. Existing parents must be accessible and symlink-free.
 An existing empty, private directory owned by the caller is unchanged.
 A nonempty root, even one with settings, is refused. Paths containing parent
 traversal or Git (including bare and linked worktrees), Mercurial or Subversion

@@ -8,6 +8,15 @@ import sys
 from . import __version__
 
 
+class SingleValue(argparse.Action):
+    """Repeated flags must not discard an earlier path or restrictions."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest) is not None:
+            parser.error("duplicate argument")
+        setattr(namespace, self.dest, values)
+
+
 class Parser(argparse.ArgumentParser):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, allow_abbrev=False, **kwargs)
@@ -54,7 +63,10 @@ def main(argv=None) -> int:
 
     init = commands.add_parser("init", help="Create an empty private state root")
     init.add_argument(
-        "--root", required=True, help="Absolute physical path outside source repositories"
+        "--root",
+        action=SingleValue,
+        required=True,
+        help="Absolute physical path outside source repositories",
     )
     init.add_argument(
         "--dry-run", action="store_true", help="Inspect without creating the directory"

@@ -13,12 +13,22 @@ dependencies = []
 [project.scripts]
 sensei-core = "sensei_core.cli:main"
 
+[tool.setuptools]
+include-package-data = false
+
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["sensei_core*"]
+include = ["sensei_core", "sensei_core.*"]
+namespaces = false
 
 [tool.setuptools.package-data]
-sensei_core = ["*.json", "**/*.json"]
+"sensei_core.contracts" = [
+    "envelope-v1.schema.json", "vectors/success.json", "vectors/refusal.json",
+    "vectors/incomplete.json", "vectors/denied.json", "vectors/tampered.json",
+]
+"sensei_core.config" = ["fixtures/profile.json", "fixtures/denied-project.json"]
+"sensei_core.privacy" = ["cases.json", "challenge.json", "policy.schema.json", "report.schema.json"]
+"sensei_core.benchmark" = ["tasks.json", "oracles.json", "report.schema.json"]
 
 [tool.ruff]
 line-length = 100

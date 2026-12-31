@@ -1,6 +1,5 @@
 """Resolve local plan settings without opening a credential or authorizing execution."""
 
-import argparse
 import hashlib
 import json
 import os
@@ -260,23 +259,16 @@ def _explain(args):
     return 0
 
 
-class _SingleSource(argparse.Action):
-    """Repeated flags must not discard the earlier source or its restrictions."""
-
-    def __call__(self, parser, namespace, values, option_string=None):
-        if getattr(namespace, self.dest) is not None:
-            parser.error("duplicate configuration source")
-        setattr(namespace, self.dest, values)
-
-
 def add_cli(commands):
+    from ..cli import SingleValue
+
     config = commands.add_parser("config", help="Inspect plan settings")
     explain = config.add_subparsers(required=True).add_parser("explain")
     explain.add_argument("--json", action="store_true", required=True)
-    explain.add_argument("--profile", action=_SingleSource, help="Operator profile JSON")
-    explain.add_argument("--project", action=_SingleSource, help="Repository suggestions JSON")
+    explain.add_argument("--profile", action=SingleValue, help="Operator profile JSON")
+    explain.add_argument("--project", action=SingleValue, help="Repository suggestions JSON")
     explain.add_argument("--trust-project", action="store_true", help="Allow a project state path")
     explain.add_argument(
-        "--settings", action=_SingleSource, help="Explicit settings JSON, references only"
+        "--settings", action=SingleValue, help="Explicit settings JSON, references only"
     )
     explain.set_defaults(handler=_explain)

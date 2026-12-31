@@ -1,6 +1,7 @@
 """Build twice, compare bytes, then exercise a clean install outside the checkout."""
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -18,7 +19,27 @@ def check(*command, cwd, env):
     ).stdout
 
 
-def build(base, env):
+def package_inventory():
+    """Use the Git index as an independent list of expected package files."""
+    paths = subprocess.run(
+        ["git", "ls-files", "-z", "--", "src/sensei_core"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        timeout=10,
+    ).stdout.split(b"\0")
+    inventory = {}
+    for raw in filter(None, paths):
+        path = ROOT / os.fsdecode(raw)
+        if path.is_symlink() or path.suffix not in {".py", ".json"}:
+            raise RuntimeError("Unsupported package source")
+        inventory[path.relative_to(ROOT / "src").as_posix()] = path.read_bytes()
+    if not inventory:
+        raise RuntimeError("Run the smoke check in a Git checkout")
+    return inventory
+
+
+def build(base, env, inventory):
     project = base / "project"
     shutil.copytree(
         ROOT / "src" / "sensei_core",
@@ -38,13 +59,16 @@ def build(base, env):
     )
     (wheel,) = (project / "dist").glob("*.whl")
     with zipfile.ZipFile(wheel) as archive:
+        packaged = [name for name in archive.namelist() if name.startswith("sensei_core/")]
+        if sorted(packaged) != sorted(inventory):
+            raise RuntimeError("Wheel contents differ from the package inventory")
         for entry in archive.namelist():
             path = Path(entry)
             if path.is_absolute() or ".." in path.parts:
                 raise RuntimeError("Unexpected wheel path")
             if path.parts[0] == "sensei_core":
-                if path.suffix not in {".py", ".json"}:
-                    raise RuntimeError("Unexpected package data")
+                if archive.read(entry) != inventory[entry]:
+                    raise RuntimeError("Packaged file differs from source")
             elif not path.parts[0].endswith(".dist-info"):
                 raise RuntimeError("Unexpected wheel member")
             data = archive.read(entry)
@@ -65,8 +89,9 @@ def smoke(base, output_dir=None):
         "UV_OFFLINE": "1",
         "UV_NO_CACHE": "1",
     }
-    wheel = build(base / "first", env)
-    if wheel.read_bytes() != build(base / "second", env).read_bytes():
+    inventory = package_inventory()
+    wheel = build(base / "first", env, inventory)
+    if wheel.read_bytes() != build(base / "second", env, inventory).read_bytes():
         raise RuntimeError("Non-reproducible wheel")
     python = base / "isolated" / "bin" / "python"
     check(sys.executable, "-I", "-m", "venv", "--without-pip", python.parents[1], cwd=base, env=env)
@@ -88,19 +113,41 @@ def smoke(base, output_dir=None):
     def cli(*args):
         return check(python.with_name("sensei-core"), *args, cwd=empty, env=env)
 
-    print(cli("--version").strip())
+    version = cli("--version").strip()
+    if version != "sensei-core " + wheel.name.split("-")[1]:
+        raise RuntimeError("Entry point and distribution versions differ")
+    print(version)
     cli("--help")
     print(cli("doctor", "--json").strip())
     if os.name == "posix":
         cli("init", "--dry-run", "--root", empty / "state")
     if list(empty.iterdir()):
         raise RuntimeError("Read-only command modified operator directory")
+    if os.name == "posix":
+        state = empty / "state"
+        for expected in ("created", "unchanged"):
+            if cli("init", "--root", state).strip() != expected:
+                raise RuntimeError("Unexpected state initialization result")
+        state.rmdir()
     check(
         python,
         "-I",
         "-B",
         "-c",
-        "import sensei_core, sys; assert sensei_core.__file__.startswith(sys.prefix)",
+        """
+import sys
+from pathlib import Path
+
+def offline(event, args):
+    if event.startswith("socket."):
+        raise AssertionError("Network access during offline import")
+
+sys.addaudithook(offline)
+import sensei_core
+from sensei_core import cli, config, contracts, privacy, benchmark
+assert Path(sensei_core.__file__).is_relative_to(sys.prefix)
+assert cli.main(["doctor", "--json"]) == 0
+""",
         cwd=empty,
         env=env,
     )
@@ -113,14 +160,19 @@ def smoke(base, output_dir=None):
 from importlib.resources import files
 from sensei_core.contracts import negotiate, validate
 vectors = files("sensei_core.contracts").joinpath("vectors")
-assert validate(vectors.joinpath("success.json").read_bytes())["status"] == "ok"
-assert validate(vectors.joinpath("refusal.json").read_bytes())["status"] == "unsupported"
+for case, status in {
+    "success": "ok", "refusal": "unsupported", "incomplete": "missing_evidence",
+    "denied": "policy_denied", "tampered": "invalid",
+}.items():
+    assert validate(vectors.joinpath(case + ".json").read_bytes())["status"] == status
 assert negotiate(1, required=["envelope.v1"])["status"] == "ok"
 """,
         cwd=empty,
         env=env,
     )
-    cli("config", "explain", "--json", "--settings", '{"budget_units": 5}')
+    plan = json.loads(cli("config", "explain", "--json", "--settings", '{"budget_units": 5}'))
+    if plan["effective"]["budget_units"] != 5:
+        raise RuntimeError("CLI did not apply the supplied limit")
     check(
         python,
         "-I",
@@ -131,6 +183,12 @@ from importlib.resources import files
 from sensei_core.config import ConfigError, resolve
 fixtures = files("sensei_core.config").joinpath("fixtures")
 assert resolve(profile=fixtures / "profile.json").budget_units == 12
+try:
+    resolve(profile=fixtures / "profile.json", invocation={"endpoint_ref": "other"})
+except ConfigError as exc:
+    assert str(exc) == "endpoint_conflict"
+else:
+    raise AssertionError("Implicit credential transfer accepted")
 try:
     resolve(project=fixtures / "denied-project.json")
 except ConfigError:
@@ -150,6 +208,7 @@ else:
 from importlib.resources import files
 from sensei_core.privacy import assess, cases, validate_report
 assert len(cases()) == 23
+assert len(cases(suite="challenge")) == 12
 for name in ("report.schema.json", "policy.schema.json"):
     assert files("sensei_core.privacy").joinpath(name).is_file()
 report = assess({"password": "synthetic"})
@@ -166,10 +225,11 @@ assert report["action"] == "mask"
         "-c",
         """
 from importlib.resources import files
-from sensei_core.benchmark import run
+from sensei_core.benchmark import CORPUS_DIGEST, run
 assert files("sensei_core.benchmark").joinpath("report.schema.json").is_file()
 report = run(split="all")
 assert report["passed"] and len(report["cases"]) == 10
+assert report["corpus_digest"] == CORPUS_DIGEST
 """,
         cwd=empty,
         env=env,

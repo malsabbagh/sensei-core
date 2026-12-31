@@ -44,7 +44,9 @@ To focus on a story, append `-p 'test_f1.py'` to the discovery command,
 substituting the relevant test file. Remove the dedicated temporary environment
 and generated `src/sensei_core.egg-info` after use. The smoke script makes two
 builds in separate temporary directories with a fixed timestamp, checks bytes
-and package contents, installs without an index into a clean environment and
+and compares package members byte for byte to the working files listed in
+the Git index. Stage new source files before running the check. It installs
+without an index into a clean environment and
 runs outside the checkout with a minimal environment. The script cleans up on
 exit. To produce a retained wheel, run `uv build --offline --no-build-isolation
 --wheel` with the same active build environment.
@@ -54,14 +56,15 @@ exit. To produce a retained wheel, run `uv build --offline --no-build-isolation
 * `src/sensei_core` supplies the package version, module entry point, CLI
   dispatch, and private root initialization. Only Python modules and JSON
   resources belong in the package alongside distribution metadata.
+  Declare JSON resources explicitly in `pyproject.toml`.
 * `tests/` contains standard-library unittest cases. `scripts/` holds local
   verification tools. Neither directory ships in the wheel.
-* `contracts/` includes the v1 schema and success and refusal vectors.
+* `contracts/` includes the v1 schema and vectors for all five outcomes.
   `config/` includes the immutable resolver and two synthetic inputs.
   `privacy/` contains the policy, report schema and labeled cases.
   `benchmark/` contains the history generator, request manifest, scoring
   key and output schema. All four are subpackages of `sensei_core`.
-* `evaluation/` holds source-only comparison and replay tools, plus selector
+* `evaluation/` holds source-only conformance, comparison and replay tools, plus selector
   vectors. `docs/` explains operator behavior and experiment limitations.
 
 The full suite and integrated smoke check require local Git for the synthetic

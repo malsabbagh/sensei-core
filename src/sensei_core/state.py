@@ -4,6 +4,8 @@ import os
 import stat
 from pathlib import Path
 
+_REPO_MARKERS = (".git", ".hg", ".svn")
+
 
 class StateError(ValueError):
     """A safe refusal code, without the supplied path."""
@@ -18,7 +20,7 @@ def _exists(directory: int, name: str) -> bool:
 
 
 def _check_location(directory: int) -> None:
-    if any(_exists(directory, marker) for marker in (".git", ".hg", ".svn")) or (
+    if any(_exists(directory, marker) for marker in _REPO_MARKERS) or (
         _exists(directory, "HEAD") and _exists(directory, "objects")
     ):
         raise StateError("repository_root")
@@ -31,6 +33,8 @@ def initialize(root: str, *, dry_run: bool = False) -> str:
     path = Path(root)
     if not path.is_absolute() or not path.name or ".." in path.parts or "\0" in root:
         raise StateError("invalid_root")
+    if path.name.casefold() in _REPO_MARKERS:
+        raise StateError("repository_root")
     flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
     try:
         directory = os.open(path.anchor, flags)
