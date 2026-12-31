@@ -5,6 +5,7 @@ import copy
 import hashlib
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -12,7 +13,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from evaluation.integration import evaluate, read_document
+from evaluation.integration import evaluate, fixture, read_document
 from evaluation.integration.__main__ import main
 from evaluation.integration.contract import (
     DISTRIBUTIONS,
@@ -344,23 +345,57 @@ class MatrixTests(unittest.TestCase):
         with self.assertRaisesRegex(EvidenceError, "unsafe_local_input"):
             read_document(symlink)
 
-    def test_fixture_cli_is_opt_in_and_leaves_no_state(self):
-        armed = {"run": False}
+    def test_fixture_refuses_checks_without_explicit_observations(self):
+        with (patch.object(fixture, "CHECKS", (*fixture.CHECKS, "future_check")),
+              self.assertRaisesRegex(EvidenceError, "^fixture_check_set_mismatch$")):
+            run_fixture()
 
-        def audit(event, _args):
-            if armed["run"] and event.startswith(("socket.", "subprocess.", "os.spawn", "os.exec")):
-                self.fail("unexpected offline fixture activity")
+    def test_fixture_cli_is_opt_in_and_leaves_no_state(self):
+        home, temp, cache, config, data, state, cwd = (
+            self.base / name for name in ("home", "temp", "cache", "config", "data", "state", "cwd")
+        )
+        before = {home, temp, cache, config, data, state, cwd}
+        for directory in before:
+            directory.mkdir()
+        env = {
+            "HOME": str(home), "USERPROFILE": str(home),
+            "TMPDIR": str(temp), "TMP": str(temp), "TEMP": str(temp),
+            "XDG_CACHE_HOME": str(cache), "XDG_CONFIG_HOME": str(config),
+            "XDG_DATA_HOME": str(data), "XDG_STATE_HOME": str(state),
+            "LOCALAPPDATA": str(cache), "APPDATA": str(data),
+        }
+        armed = False
+
+        def audit(event, args):
+            if not armed:
+                return
+            if event.startswith(("socket.", "subprocess.", "os.spawn", "os.exec")):
+                raise AssertionError("unexpected offline fixture activity")
+            if event == "open":
+                path, _, flags = args
+                writing = flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND)
+                if not writing or isinstance(path, int):
+                    return
+            elif event == "os.mkdir":
+                path = args[0]
+            else:
+                return
+            if not Path(os.fsdecode(path)).resolve().is_relative_to(temp):
+                raise AssertionError("fixture wrote outside temporary storage")
 
         sys.addaudithook(audit)
-        old = tempfile.tempdir
-        tempfile.tempdir = str(self.base)
-        try:
-            armed["run"] = True
-            with contextlib.redirect_stdout(io.StringIO()) as out:
+        with (patch.dict(os.environ, env, clear=True), patch.object(tempfile, "tempdir", str(temp)),
+              patch.object(sys, "dont_write_bytecode", True), contextlib.chdir(cwd),
+              contextlib.redirect_stdout(io.StringIO()) as out,
+              contextlib.redirect_stderr(io.StringIO())):
+            armed = True
+            try:
+                with self.assertRaises(SystemExit) as missing:
+                    main([])
                 code = main(["--fixture"])
-        finally:
-            armed["run"] = False
-            tempfile.tempdir = old
+            finally:
+                armed = False
+        self.assertEqual(missing.exception.code, 2)
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out.getvalue())["decision"], "hold")
-        self.assertFalse(list(self.base.iterdir()))
+        self.assertEqual(set(self.base.rglob("*")), before)
