@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 15
     env:
       CORE_REVISION: ${{ github.event.pull_request.head.sha }}
-      CODE_REVISION: d2aee6a5a005de471eb3ec969d436b57f3737a13
+      CODE_REVISION: fb090d365aa4254035aad2446501c98ef5e6a359
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - name: Check out the Core pull request head
