@@ -304,7 +304,11 @@ def _review(core, directory):
     request_id = "2" * 64
     journal = DispatchJournal.create(directory / "review.sqlite", task=task, max_calls=1,
                                      max_input_bytes=_BYTES, max_output_bytes=_BYTES)
+    transport_attempts = 0
+
     def refuse_transport(*args, **kwargs):
+        nonlocal transport_attempts
+        transport_attempts += 1
         raise ProofError("review_fixture_dispatch_attempted")
 
     provider = OllamaProvider(model=_MODEL, base_url=core.endpoint, opener=refuse_transport)
@@ -347,6 +351,7 @@ def _review(core, directory):
         "output": tokens.completion_tokens, "reasoning": tokens.reasoning_tokens,
         "cached_in_input": True, "reasoning_in_output": tokens.reasoning_in_completion,
     }
+    _check(transport_attempts == 0, "review_fixture_dispatch_attempted")
     return _compare_usage(_receipt("review", core.provider, receipt.request, units))
 
 
