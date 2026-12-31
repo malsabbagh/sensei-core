@@ -75,7 +75,11 @@ def attest(record, roots, *, building):
             mode, kind, oid = meta.split()
             check(mode in (b"100644", b"100755") and kind == b"blob", "denied")
             blob = oid.decode("ascii")
-            size = int(_git(root, "cat-file", "-s", blob))
+            size_output = _git(root, "cat-file", "-s", blob)
+            try:
+                size = int(size_output)
+            except ValueError:
+                raise SnapshotError("stale") from None
             check(0 < size <= min(remaining, MAX_BLOB), "incomplete")
             data = _git(root, "cat-file", "blob", blob)
             check(len(data) == size and b"\0" not in data, "invalid")

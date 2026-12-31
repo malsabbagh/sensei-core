@@ -62,8 +62,12 @@ def project_graphs(graphs, *, grant, roots):
         check((snap.commit, snap.tree) == (pin["commit"], pin["tree"]), "stale")
         check(snap.extractor_version == 1 and snap.resolution_version == 1, "incompatible")
         check(snap.scope_digest == digest(sorted(paths[repo])), "denied")
-        check(all(f.path in paths[repo] for f in graph.files), "denied")
-        omissions += len(graph.gaps)
+        represented = {file.path for file in graph.files}
+        check(represented <= paths[repo], "denied")
+        missing = paths[repo] - represented
+        # Normal extraction already records gaps for unavailable inventory.
+        # A graph claiming complete coverage must account for the whole grant.
+        omissions += len(graph.gaps) or len(missing)
         for file, span, kind, subject, target in _projections(graph):
             sources[repo, file.path] = (file.blob, file.evidence_digest)
             if not _SYMBOL.fullmatch(subject) or (target and not _SYMBOL.fullmatch(target)):

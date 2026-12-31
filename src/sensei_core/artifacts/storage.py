@@ -41,7 +41,11 @@ def read_at(directory, name, *, private=False):
         if private:
             check(info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o600, "denied")
         raw = stream.read(MAX_BYTES + 1)
-        check(len(raw) == info.st_size)
+        after = os.fstat(stream.fileno())
+        check(
+            len(raw) == info.st_size == after.st_size
+            and (info.st_mtime_ns, info.st_ctime_ns) == (after.st_mtime_ns, after.st_ctime_ns)
+        )
         return raw
 
 
