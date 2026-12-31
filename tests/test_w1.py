@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from sensei_core.artifacts import SnapshotError, create_snapshot, export_snapshot, verify_snapshot
 from sensei_core.artifacts.wire import canonical, identity
@@ -157,6 +158,78 @@ class SnapshotTest(unittest.TestCase):
             export_snapshot(out, self.artifact, grant=self.consumer, roots=self.roots)
         self.assertEqual(dest.read_bytes(), b"do not overwrite")
         self.assertEqual(list(out.iterdir()), [dest])
+
+    @unittest.skipUnless(os.name == "posix", "private permissions")
+    def test_publication_keeps_the_primary_conflict_if_cleanup_finds_no_temp(self):
+        from sensei_core.artifacts.storage import publish
+
+        out = self.base / "cleanup"
+        out.mkdir(mode=0o700)
+        target = out / "existing"
+        target.write_bytes(b"retained artifact")
+        target.chmod(0o600)
+        unlink = os.unlink
+
+        def already_removed(path, *, dir_fd):
+            unlink(path, dir_fd=dir_fd)
+            raise FileNotFoundError
+
+        with (
+            patch("sensei_core.artifacts.storage.os.unlink", side_effect=already_removed),
+            self.assertRaisesRegex(SnapshotError, "^invalid$"),
+        ):
+            publish(out, target.name, b"different artifact")
+        self.assertEqual(list(out.iterdir()), [target])
+        self.assertEqual(target.read_bytes(), b"retained artifact")
+
+    @unittest.skipUnless(os.name == "posix", "private permissions")
+    def test_publication_does_not_clean_an_unowned_temp_on_open_failure(self):
+        from sensei_core.artifacts.storage import publish
+
+        out = self.base / "open-denied"
+        out.mkdir(mode=0o700)
+        marker = out / (".publish-" + "a" * 32)
+        marker.write_bytes(b"retained marker")
+        with (
+            patch("sensei_core.artifacts.storage.secrets.token_hex", return_value="a" * 32),
+            self.assertRaisesRegex(SnapshotError, "^denied$"),
+        ):
+            publish(out, "unused", b"new candidate")
+        self.assertEqual(list(out.iterdir()), [marker])
+        self.assertEqual(marker.read_bytes(), b"retained marker")
+
+    def test_cli_partial_export_has_verifiable_bytes_but_nonzero_completion(self):
+        import json
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        from sensei_core.cli import main
+
+        access = self.base / "partial-grant.json"
+        roots = self.base / "partial-roots.json"
+        access.write_bytes(canonical(self.grant))
+        roots.write_bytes(canonical({"app": str(self.root)}))
+        out = self.base / "partial-export"
+        out.mkdir(mode=0o700)
+
+        def invoke(*args):
+            stream = StringIO()
+            with redirect_stdout(stream):
+                code = main(["knowledge", *map(str, args), "--grant", str(access),
+                             "--roots", str(roots), "--json"])
+            self.assertEqual(code, 1)
+            result = json.loads(stream.getvalue())
+            self.assertEqual(result["status"], "incomplete")
+            return result
+
+        exported = invoke("export", "--directory", out)
+        self.assertGreater(exported["omissions"], 0)
+        snapshot, envelope = out / exported["digest"], out / exported["envelope"]
+        self.assertTrue(snapshot.is_file())
+        self.assertTrue(envelope.is_file())
+        access.write_bytes(canonical({**self.grant, "snapshot_digest": exported["digest"]}))
+        verified = invoke("verify", "--snapshot", snapshot, "--envelope", envelope)
+        self.assertEqual(verified["digest"], exported["digest"])
 
     def test_bound_f2_reference_and_cache_eviction(self):
         import json

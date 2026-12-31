@@ -3,7 +3,7 @@
 import os
 import secrets
 import stat
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from ..state import _check_location
@@ -73,8 +73,16 @@ def publish(path, name, raw):
                 except FileExistsError:
                     check(read_at(directory, name, private=True) == raw, "invalid")
                 os.fsync(directory)
-            finally:
-                os.unlink(tmp, dir_fd=directory)
+            except BaseException:
+                # Deletion failure must preserve the original publication failure.
+                with suppress(OSError):
+                    os.unlink(tmp, dir_fd=directory)
+                raise
+            else:
+                with suppress(FileNotFoundError):
+                    os.unlink(tmp, dir_fd=directory)
+    except SnapshotError:
+        raise
     except (OSError, ValueError):
         raise SnapshotError("denied") from None
     return Path(path) / name

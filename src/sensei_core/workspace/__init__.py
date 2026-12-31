@@ -250,18 +250,19 @@ def _producer_grants(grants):
 def _read_artifact(parent, ref):
     media = ref["media_type"].lower()
     structured = media == "application/json" or media.endswith("+json")
+    require(structured or media.startswith("text/"), "artifact_media_type_unsupported", "unsupported")
     limit = METADATA_LIMIT if structured else ARTIFACT_LIMIT
     raw = read_file(parent, ref["sha256"], missing="artifact_missing", limit=limit, size=ref["bytes"])
     require(hashlib.sha256(raw).hexdigest() == ref["sha256"], "artifact_digest_mismatch")
     if structured:
         check_redaction(parse(raw, invalid="artifact_media_type_mismatch", object_required=False))
-    elif media.startswith("text/"):
+    else:
         try:
-            check_text(raw.decode("utf-8"))
+            value = raw.decode("utf-8")
         except UnicodeError:
             raise Refusal("artifact_media_type_mismatch") from None
-    else:
-        check_text(raw.decode("latin-1"))
+        require("\0" not in value, "artifact_media_type_mismatch")
+        check_text(value)
 
 
 def _verify_refs(fd, doc, trusted):
@@ -306,7 +307,9 @@ def _checkpoint_report(fd, doc, manifest, *, stale, storage_available, trusted):
     ):
         try:
             details["artifacts_verified"], _ = _verify_refs(fd, doc, trusted)
+            details["evidence_status"] = "verified"
         except Refusal as error:
+            details["evidence_status"] = error.status
             details["evidence_issue"] = error.reason
         if next_action in ("resume", "replay"):
             details["unsafe_export_action"] = True

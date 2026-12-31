@@ -14,8 +14,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from sensei_core.cli import Parser
-from sensei_core.workspace import add_cli, add_doctor_args, doctor_workspace
-from sensei_core.workspace import inspect_workspace, verify_checkpoint
+from sensei_core.workspace import (
+    add_cli,
+    add_doctor_args,
+    doctor_workspace,
+    inspect_workspace,
+    verify_checkpoint,
+)
 
 NOW = datetime(2026, 2, 1, 12, tzinfo=timezone.utc)
 FRESH = {"mode": "fresh_readback", "observed_at": NOW.isoformat()}
@@ -208,10 +213,18 @@ class WorkspaceTests(unittest.TestCase):
             effect_certainty="pending", next_safe_action="reconcile",
         )
         self.flush()
-        (self.run / self.receipt["relative_path"]).unlink()
+        self.assertEqual(self.verify()["evidence_status"], "verified")
+        target = self.run / self.receipt["relative_path"]
+        target.write_bytes(b"x" * self.receipt["bytes"])
+        corrupt = self.verify()
+        self.assert_outcome(corrupt, "unknown_effect", "original_effect_unconfirmed", 7)
+        self.assertEqual(corrupt["evidence_status"], "invalid")
+        self.assertEqual(corrupt["evidence_issue"], "artifact_digest_mismatch")
+        target.unlink()
         before = inventory(self.base)
         report = self.verify()
         self.assert_outcome(report, "unknown_effect", "original_effect_unconfirmed", 7)
+        self.assertEqual(report["evidence_status"], "missing_evidence")
         self.assertEqual(report["evidence_issue"], "artifact_missing")
         self.assertEqual(report["next_step"], "native_reconcile")
         self.assertIs(report["original_operation_recorded"], True)
@@ -299,6 +312,67 @@ class WorkspaceTests(unittest.TestCase):
         self.flush()
         self.assert_outcome(self.verify(), "invalid", "artifact_media_type_mismatch", 8)
 
+    def test_binary_media_holds_and_declared_text_requires_utf8(self):
+        cases = (
+            ("application/octet-stream", b"opaque bytes", "unsupported",
+             "artifact_media_type_unsupported", 4),
+            ("application/zip", b"placeholder", "unsupported",
+             "artifact_media_type_unsupported", 4),
+            ("text/plain", b"invalid \xff", "invalid", "artifact_media_type_mismatch", 8),
+            ("text/plain", b"binary \0", "invalid", "artifact_media_type_mismatch", 8),
+            ("text/plain", "résumé".encode(), "verified", "terminal_export_verified", 0),
+            ("application/vnd.example+json", b'{"fixture":"ok"}', "verified",
+             "terminal_export_verified", 0),
+        )
+        for media, raw, status, reason, code in cases:
+            with self.subTest(media=media, reason=reason):
+                self.checkpoint["output_refs"] = [self.artifact(raw, media=media)]
+                self.flush()
+                self.assert_outcome(self.verify(), status, reason, code)
+
+    def test_portable_workspace_basenames(self):
+        from sensei_core.workspace import _v1
+
+        _v1.validate_checkpoint_filename("a" * 239 + ".checkpoint.json")
+        for name in ("a" * 240 + ".checkpoint.json", "Con.checkpoint.json",
+                     "AUX.notes.checkpoint.json", "lpt9.checkpoint.json", "a..checkpoint.json"):
+            with self.subTest(name=name):
+                self.assert_outcome(self.verify(checkpoint=name), "invalid", "unsafe_checkpoint_path", 8)
+        for name in ("--" + "1" * 12, "cOm1.fixture--" + "1" * 12):
+            self.assert_outcome(self.inspect(run_namespace=name), "invalid", "invalid_run_namespace", 8)
+        _v1.validate_namespace("ordinary--name--" + "1" * 12)
+
+    def test_read_checks_the_named_entry_again_before_opening_a_stream(self):
+        from sensei_core.workspace import _read
+
+        target = self.run / self.receipt["relative_path"]
+        other = self.run / self.input["relative_path"]
+        parent = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, parent)
+        with (
+            patch.object(_read.os, "stat", side_effect=[target.stat(), other.stat()]),
+            patch.object(_read.os, "fdopen", wraps=os.fdopen) as stream,
+            self.assertRaises(_read.Refusal) as refusal,
+        ):
+            _read.read_file(parent, target.name, missing="artifact_missing")
+        self.assertEqual(refusal.exception.status, "incomplete")
+        self.assertEqual(refusal.exception.reason, "evidence_changed_during_read")
+        stream.assert_not_called()
+
+    def test_disappearance_after_the_initial_stat_is_changed_evidence(self):
+        from sensei_core.workspace import _read
+
+        target = self.run / self.receipt["relative_path"]
+        parent = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, parent)
+        with (
+            patch.object(_read.os, "open", side_effect=FileNotFoundError),
+            self.assertRaises(_read.Refusal) as refusal,
+        ):
+            _read.read_file(parent, target.name, missing="artifact_missing")
+        self.assertEqual(refusal.exception.status, "incomplete")
+        self.assertEqual(refusal.exception.reason, "evidence_changed_during_read")
+
     def test_producer_run_pair_must_be_bound_or_explicitly_trusted(self):
         self.receipt.update(producer="code-sensei", producer_run_id="different-run")
         self.flush()
@@ -349,6 +423,28 @@ class WorkspaceTests(unittest.TestCase):
         self.checkpoint["contains_raw_prompt"] = True
         self.flush()
         self.assert_outcome(self.verify(), "invalid", "secret_leak_detected", 8)
+
+    def test_redaction_covers_secret_aliases_and_recognizable_text_tokens(self):
+        for key in ("secret", "token", "Credentials", "apiToken", "api-token", "set cookie"):
+            with self.subTest(key=key):
+                raw = json.dumps({"outer": [{key: {"nested": "fixture-value"}}]}).encode()
+                self.checkpoint["output_refs"] = [self.artifact(raw)]
+                self.flush()
+                report = self.verify()
+                self.assert_outcome(report, "invalid", "secret_leak_detected", 8)
+                self.assertNotIn("fixture-value", json.dumps(report))
+        for token in ("glpat-" + "x" * 20, "xoxb-" + "0" * 14, "Bearer synthetic",
+                      "sk_test_" + "1" * 20, "AIza" + "x" * 35):
+            with self.subTest(token=token):
+                self.checkpoint["output_refs"] = [self.artifact(token.encode(), media="text/plain")]
+                self.flush()
+                report = self.verify()
+                self.assert_outcome(report, "invalid", "secret_leak_detected", 8)
+                self.assertNotIn(token, json.dumps(report))
+        allowed = b'{"token":null,"credentials":false,"api_token":"","input_tokens":42}'
+        self.checkpoint["output_refs"] = [self.artifact(allowed)]
+        self.flush()
+        self.assert_outcome(self.verify(), "verified", "terminal_export_verified", 0)
 
     def test_duplicate_members_and_bounded_reads(self):
         target = self.run / "checkpoints" / CHECKPOINT

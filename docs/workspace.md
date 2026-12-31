@@ -40,8 +40,12 @@ Root resolution uses `--sensei-dir`, then `SENSEI_DIR`, then
 values resolve from the config file's parent. Unconfigured inspection reports
 standalone mode. A missing peer is ordinary. Paths selected from exports are
 limited to the frozen layout and content-addressed artifact paths. The reader
-uses directory descriptors and refuses symlinks. The usual Darwin system
-directory aliases are accepted as intermediate components.
+uses directory descriptors, refuses symlinks and rejects reserved device
+stems such as `CON` and `COM1` in selected basenames. The usual Darwin system
+directory aliases are accepted as intermediate components. The reader compares
+the opened file descriptor with the named entry before and after reading.
+These checks detect observable replacement during an individual read. They
+provide no atomic snapshot spanning multiple files or changes after inspection.
 
 The selected manifest binds local references to the product, repository and
 native run. A foreign reference needs an independently vetted exact
@@ -70,8 +74,11 @@ to the owner and depends on its exact operation identity and native checks.
 
 The status cache is disposable. A missing or unsafe cache leaves immutable
 verification independent. Original receipts, pending or unknown operations,
-and allowance records remain subject to the native retention policy. A
-checkpoint marked for replay needs a terminal acknowledged state, the original
+and allowance records remain subject to the native retention policy. An
+`unknown_effect` report includes an independent `evidence_status` for the
+reference checks. When those checks fail, `evidence_issue` gives the safe reason
+code. Reconcile the original operation even if referenced evidence is missing
+or invalid. A checkpoint marked for replay needs a terminal acknowledged state, the original
 operation ID and verified non-disposable output. Treat this as a prompt for
 native receipt verification.
 
@@ -88,10 +95,15 @@ workspace. Each workspace command emits redacted JSON.
 
 The reader has no private runtime dependencies. It uses POSIX secure file
 access, accepts up to 1 MiB per JSON document, 128 artifact references,
-16 MiB per other artifact and 64 MiB of unique referenced bytes per
-checkpoint. It checks JSON and UTF-8 text when declared and scans for known
-secret patterns. Native redaction and application-specific payload validation
-remain the producer's responsibility.
+16 MiB per UTF-8 text artifact and 64 MiB of unique referenced bytes per
+checkpoint. JSON artifacts use `application/json` or a `+json` subtype.
+Artifacts with `text/*` media must be valid UTF-8 without NUL bytes. Other
+referenced media return `unsupported` because the reader cannot verify their
+redaction. The reader screens normalized credential keys and recognizable
+credential strings. Tokens in arbitrary encodings, split values, novel token
+formats and other sensitive content can evade these heuristics. Native
+redaction and application-specific payload validation remain the producer's
+responsibility.
 
 Freshness requires a timezone-aware observation time and `fresh_readback` in
 both selected exports. The default maximum age is 24 hours and is configurable

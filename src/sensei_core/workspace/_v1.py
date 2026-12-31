@@ -19,6 +19,7 @@ _ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _NAMESPACE = re.compile(r"[A-Za-z0-9._-]{1,48}--[0-9a-f]{12}")
 _MEDIA = re.compile(r"[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*", re.I | re.A)
 _CHECKPOINT_FILE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,238}\.checkpoint\.json")
+_DEVICE_STEM = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", re.IGNORECASE | re.ASCII)
 
 AUTHORITY_MODES = (
     "native_authoritative", "adopted_native", "projected_from_remote", "read_only_replica",
@@ -51,19 +52,21 @@ def is_digest(value):
     return type(value) is str and _DIGEST.fullmatch(value) is not None
 
 
-def validate_namespace(value):
+def _validate_basename(name, pattern, reason):
     require(
-        type(value) is str and _NAMESPACE.fullmatch(value)
-        and not value.startswith(".") and ".." not in value,
-        "invalid_run_namespace",
+        type(name) is str and len(name) <= 255 and pattern.fullmatch(name)
+        and not name.startswith(".") and ".." not in name
+        and not _DEVICE_STEM.fullmatch(name.partition(".")[0]),
+        reason,
     )
+
+
+def validate_namespace(value):
+    _validate_basename(value, _NAMESPACE, "invalid_run_namespace")
 
 
 def validate_checkpoint_filename(name):
-    require(
-        type(name) is str and _CHECKPOINT_FILE.fullmatch(name) and ".." not in name,
-        "unsafe_checkpoint_path",
-    )
+    _validate_basename(name, _CHECKPOINT_FILE, "unsafe_checkpoint_path")
 
 
 def _members(doc, required, optional=()):
