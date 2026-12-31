@@ -172,3 +172,44 @@ For rollback, disable Core selection for new tasks. Keep the compatible
 reader, original manifests and receipt bindings for admitted runs. Preserve
 pending operations and unresolved reservations. Prune only disposable caches,
 then recheck the standalone path with the product owner.
+
+## Run the five installed controls
+
+Use a disposable Python environment with Git, venv, ensurepip and pip.
+Install only the five approved pure Python wheels and their pre-staged public
+dependencies. Record the actual version, full source commit and SHA-256 of
+each wheel in a local `builds.json` object using the five distribution names
+as keys. Use the `builds` field format above without the surrounding evidence
+document. Keep these pins independent of the artifacts under inspection.
+
+```sh
+python -I -B "$core_source/evaluation/snapshots/installed.py" \
+  --builds "$pins" \
+  --wheel "sensei-core=$CORE_WHEEL" \
+  --wheel "code-sensei=$CODE_WHEEL" \
+  --wheel "manager-sensei=$MANAGER_WHEEL" \
+  --wheel "review-sensei=$REVIEW_WHEEL" \
+  --wheel "qa-sensei=$QA_WHEEL"
+```
+
+The runner compares supplied wheel digests, metadata and installed package
+member bytes. Each check starts a separate interpreter outside the source
+tree. It does not fetch or install a product. The QA probe builds and installs
+its **synthetic retry fixtures** offline in temporary environments.
+
+| Control | Observation |
+| --- | --- |
+| Single-repository reuse | Count cold graph extractions. Require one extraction, a hit with no reparsing and independent reader verification after eviction. |
+| Two repositories | Reject unsupported formats, stale identities, swapped roots, altered grants, invented approval, incomplete coverage and tampering. |
+| [Product privacy](../evaluation/snapshots/PRIVACY.md) | Verify task aliases, fresh grants, revoked access and unsafe inputs against the four real adapter callbacks. |
+| Shared static retry example | Manager uses independently supplied attempt observations. Code checks Review's native assessment and computes the service-only scope. Review audits the pinned candidate even though its snapshot omits the gateway. |
+| [QA retry observation](../evaluation/snapshots/QA.md) | Separately prepared synthetic wheels measure actual downstream attempts and preserve error and success behavior. |
+
+The static modules and QA wheels use the same initial and candidate attempt
+counts. They have different source identities. Never join their rows as a
+single candidate or claim that the static assessment dispatched a repair.
+The checker deliberately supplies no missing qualification proof. Exit zero
+means the observations passed and the deployment decision stayed on hold.
+Run the full evidence command above with product-owned proofs for any
+adoption decision. A registry release, live route and cross-platform
+compatibility each need their own evidence.

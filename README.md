@@ -55,6 +55,10 @@ See [the contributor guide](CONTRIBUTING.md) for offline development and checks.
 | [Check native protocols](docs/native-transport.md) | `sensei_core.providers.native` | Synthetic processes, one-use admission and recovery |
 | [Read usage](docs/usage.md) | `sensei-core usage report --help` | Reconciled receipts, known and unresolved costs |
 | [Check a workspace](docs/workspace.md) | `sensei-core workspace inspect --help` | Read-only workspace v1 inspection and checkpoint evidence |
+| [Compare optional retrieval](docs/knowledge-evaluation.md) | `python evaluation/knowledge/compare.py` | Held-out coverage, cost and dependency decisions |
+| [Review suggestions](docs/architecture-enrichment.md) | `sensei_core.knowledge.enrichment` | Cited, optional annotations and replay |
+| [Evaluate semantic fixtures](docs/semantic-evaluation.md) | `python evaluation/knowledge/semantic.py` | Synthetic ranking and privacy controls |
+| [Compare installed products](docs/integration.md) | `python -I -B evaluation/snapshots/installed.py --help` | Five local builds, independent decisions and explicit gaps |
 
 Core reports evidence and restrictions. Each product independently enforces
 its permissions and makes its own decisions. Keep native privacy filters
