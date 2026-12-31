@@ -121,3 +121,71 @@ accounting and ownership in the host. Export one Core receipt per eligible
 original paid attempt and retain canonical attribution across host exports.
 Core receipt reconciliation runs independently of host admission. To roll
 back, stop generating Core exports and continue using native records.
+
+## Usage reports and budget status
+
+```sh
+sensei-core usage report --receipts receipts.json --rates rates.json \
+  --group-by product --group-by provider --since-ms 1000 --until-ms 2000 --json
+sensei-core budget status --receipts receipts.json --rates rates.json --limits limits.json
+```
+
+Pass multiple `--receipts` files to reconcile shared exports. Each named
+document can be up to 65,536 UTF-8 bytes. The report reconciles the complete
+set before filtering, so corrections can refer to an observation in an
+earlier file or outside the requested range. The range includes its lower
+bound and excludes its upper bound. Grouping is optional by provider, product
+and task. Reports give each receipt's costs to its original attribution.
+Standard output is human-readable unless `--json` is supplied.
+
+Budget status can compare observed charges and quantities with this
+synthetic set of operator-supplied advisory ceilings saved as `limits.json`.
+
+```json
+{"version":1,"calls":2,"time_ms":500,"tokens":1000,"cost":"0.001","currency":"USD"}
+```
+
+Currency subtotals separate measured, estimated and partial money. Advisory
+comparisons use exact decimal amounts for the selected currency and mark
+unknown outcomes, token counts, durations or applicable charges as unresolved
+when they may affect the result. A report file carries no budget authority.
+
+## Host-owned reservations
+
+Use `sensei_core.usage.budget.Reservations` with a product-owned `AtomicLedger`.
+The host implements `atomic(operation)`, providing the current immutable
+`LedgerState` inside one serializable transaction. The callback returns the
+updated state and the result. Commit before returning the result, discard
+updates when the callback raises and retain the persistent state on restart.
+The host authenticates access to that store and validates the original
+evidence before calling `settle`. Core supplies no shared service or disk
+ledger. A local store uses an explicit local owner. A shared store requires
+a designated owner and its matching coordinator. Use one authoritative
+store for a shared budget.
+
+Call `reserve` with an idempotency key, the original host dispatch identity,
+the reporting product, bounded `Resources` and the policy currency. All four
+ceilings apply to held plus spent resources. A reservation must cover at
+least one call. Reuse the original key on retries of the reserve operation.
+Distinct paid retry dispatches need distinct keys and reservations. Call
+`begin_dispatch` immediately before the product may send. Only the committed
+transition with `changed=True` permits the product to proceed under its
+own authorization. An already in-flight reservation after a crash or retry
+requires reconciliation with the original dispatch. Pending reservations
+can be released before dispatch. After the transition, settle only from
+authoritative evidence of actual measured resources, including an explicit
+confirmed no-dispatch settlement if the host can establish it. Timeouts and
+unresolved amounts leave the reservation held. The product enforces its
+runtime limits as well as reserving the expected maximum.
+
+Exact settlement replay leaves spend unchanged. Conflicting keys,
+dispatches, evidence and settlement totals trigger refusal. Recover the
+original host record and reconcile under its original identity. A measured
+overrun still enters the ledger and prevents further admission when the
+ceiling is exhausted. The host can update ceilings atomically without
+rewriting the existing reservations. Lower ceilings block new admission
+and can block pending dispatch. Policy identity, currency and ownership
+belong to the budget scope. Start a new explicit scope when changing them
+and carry any unresolved liability forward through host reconciliation.
+To roll back, stop routing new admissions through Core and keep the
+original host ledger accessible until all holds are settled.

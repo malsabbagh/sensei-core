@@ -337,3 +337,9 @@ def price(receipt: Receipt, book: PriceBook = PriceBook()) -> Cost:
         amount = sum(amounts, Decimal(0)) if amounts else None
     status = "estimate" if not missing else "partial" if amounts else "unknown"
     return Cost(status, currency, amount, tuple(missing))
+
+
+def add_cli(commands):
+    from ._cli import add_cli as register
+
+    register(commands)
