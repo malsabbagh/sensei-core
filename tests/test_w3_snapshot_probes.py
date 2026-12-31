@@ -68,7 +68,7 @@ class SnapshotProbeTests(unittest.TestCase):
                     with self.assertRaisesRegex(
                         probe["ContractError"], "^privacy_verifier_invalid_result$"
                     ):
-                        verifier.check_projection(packet, lambda: verifier(packet), PrivacyError)
+                        verifier.check_projection(packet, lambda v=verifier: v(packet), PrivacyError)
                     self.assertTrue(verifier.changed_seen)
                     self.assertFalse(verifier.changed_verified)
 
@@ -85,7 +85,7 @@ class SnapshotProbeTests(unittest.TestCase):
             ("unexpected", "exact", "failed", 1),
         ):
             with self.subTest(changed=changed, verification=verification):
-                def check(_module, session, verify, aliases):
+                def check(_module, session, verify, aliases, *, changed=changed, verification=verification):
                     with session as active:
                         packet = active.sanitize({"body": probe["_DIRTY"], "retry": False})
 
