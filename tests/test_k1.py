@@ -1,13 +1,12 @@
-from hashlib import sha256
 import json
+import unittest
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import patch
 
 from sensei_core.benchmark.histories import _git
 from sensei_core.knowledge import DocumentLink, Limits, build_graph
-
 
 GATEWAY = (
     b"from .service import fetch as execute\n"
@@ -156,7 +155,7 @@ class ExtractorTests(unittest.TestCase):
             self.assertEqual(cold, warm)
             self.assertFalse(narrower.edges)
             self.assertEqual({g.code for g in narrower.gaps}, {"missing_peer"})
-            invalid = dict.fromkeys(initial, {"version": 0})
+            invalid = {key: {"version": 0} for key in initial}
             self.assertEqual(_graph(root, pin, inputs, syntax_cache=invalid), cold)
             self.assertEqual(invalid, initial)
 
