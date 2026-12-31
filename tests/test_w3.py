@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -351,6 +352,15 @@ class MatrixTests(unittest.TestCase):
             run_fixture()
 
     def test_fixture_cli_is_opt_in_and_leaves_no_state(self):
+        # Keep the permanent audit hook out of the suite's interpreter.
+        result = subprocess.run(
+            [sys.executable, "-B", str(Path(__file__).resolve()), "MatrixTests._check_fixture_cli"],
+            env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def _check_fixture_cli(self):
         home, temp, cache, config, data, state, cwd = (
             self.base / name for name in ("home", "temp", "cache", "config", "data", "state", "cwd")
         )
@@ -366,6 +376,17 @@ class MatrixTests(unittest.TestCase):
         }
         armed = False
 
+        def inside_temp(path, dir_fd):
+            path = Path(os.fsdecode(path))
+            if not path.is_absolute() and dir_fd not in (None, -1):
+                # shutil uses directory-relative removes during temporary cleanup.
+                opened = os.fstat(dir_fd)
+                for directory in (temp, *temp.rglob("*")):
+                    if directory.is_dir() and os.path.samestat(opened, directory.stat()):
+                        return (directory / path).resolve().is_relative_to(temp)
+                return False
+            return path.resolve().is_relative_to(temp)
+
         def audit(event, args):
             if not armed:
                 return
@@ -376,26 +397,67 @@ class MatrixTests(unittest.TestCase):
                 writing = flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND)
                 if not writing or isinstance(path, int):
                     return
-            elif event == "os.mkdir":
-                path = args[0]
+                targets = ((path, -1),)
+            elif event in {"os.mkdir", "os.chmod", "os.symlink"}:
+                path = args[1] if event == "os.symlink" else args[0]
+                targets = ((path, args[2]),)
+            elif event in {"os.remove", "os.rmdir"}:
+                targets = (args,)
+            elif event == "os.rename":
+                source, destination, source_fd, destination_fd = args
+                targets = ((source, source_fd), (destination, destination_fd))
             else:
                 return
-            if not Path(os.fsdecode(path)).resolve().is_relative_to(temp):
-                raise AssertionError("fixture wrote outside temporary storage")
+            if any(isinstance(path, int) or not inside_temp(path, dir_fd) for path, dir_fd in targets):
+                raise AssertionError(f"{event}: fixture wrote outside temporary storage")
+
+        def guarded(operation, *args):
+            nonlocal armed
+            try:
+                armed = True
+                return operation(*args)
+            finally:
+                armed = False
 
         sys.addaudithook(audit)
+        with tempfile.TemporaryDirectory(dir=self.base) as outside, tempfile.TemporaryDirectory(dir=temp) as inside:
+            source = Path(inside) / "source"
+            source.write_bytes(b"synthetic")
+            canary = Path(outside) / "canary"
+            canary.write_bytes(b"unchanged")
+            absent = Path(outside) / "absent"
+            empty = Path(outside) / "empty"
+            empty.mkdir()
+            for operation, event, args in (
+                (os.rename, "os.rename", (source, absent)),
+                (os.rename, "os.rename", (canary, source)),
+                (os.replace, "os.rename", (source, canary)),
+                (os.remove, "os.remove", (canary,)),
+                (os.rmdir, "os.rmdir", (empty,)),
+                (os.chmod, "os.chmod", (canary, 0o400)),
+                (os.symlink, "os.symlink", (source, absent)),
+            ):
+                with self.subTest(operation=operation.__name__, args=args):
+                    with self.assertRaises(AssertionError) as blocked:
+                        guarded(operation, *args)
+                    self.assertEqual(str(blocked.exception), f"{event}: fixture wrote outside temporary storage")
+            self.assertEqual(source.read_bytes(), b"synthetic")
+            self.assertEqual(canary.read_bytes(), b"unchanged")
+            self.assertTrue(empty.is_dir())
+            self.assertFalse(absent.exists())
+
         with (patch.dict(os.environ, env, clear=True), patch.object(tempfile, "tempdir", str(temp)),
               patch.object(sys, "dont_write_bytecode", True), contextlib.chdir(cwd),
               contextlib.redirect_stdout(io.StringIO()) as out,
               contextlib.redirect_stderr(io.StringIO())):
-            armed = True
-            try:
-                with self.assertRaises(SystemExit) as missing:
-                    main([])
-                code = main(["--fixture"])
-            finally:
-                armed = False
+            with self.assertRaises(SystemExit) as missing:
+                guarded(main, [])
+            code = guarded(main, ["--fixture"])
         self.assertEqual(missing.exception.code, 2)
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out.getvalue())["decision"], "hold")
         self.assertEqual(set(self.base.rglob("*")), before)
+
+
+if __name__ == "__main__":
+    unittest.main()
