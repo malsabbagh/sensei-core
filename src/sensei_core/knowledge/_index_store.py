@@ -74,15 +74,23 @@ def cache_parent(parent, run_root):
     root = Path(parent)
     if root.anchor != "/" or ".." in root.parts or "\0" in str(root):
         raise CacheMiss("unsafe_cache")
-    root = root / _DIRECTORY
-    if run_root is not None:
-        try:
-            run = Path(run_root).resolve(strict=True)
-        except (OSError, RuntimeError, ValueError):
-            raise CacheMiss("unsafe_cache") from None
-        if root.is_relative_to(run) or run.is_relative_to(root):
-            raise CacheMiss("unsafe_cache")
-    return root
+    return root / _DIRECTORY
+
+
+def _directory_id(info):
+    return info.st_dev, info.st_ino
+
+
+def _workspace_ids(root, run_root):
+    if run_root is None:
+        return ()
+    try:
+        run = Path(run_root).resolve(strict=True)
+        if not (root.is_relative_to(run) or run.is_relative_to(root)):
+            return tuple(_directory_id(path.stat()) for path in (run, *run.parents))
+    except (OSError, RuntimeError, ValueError):
+        raise CacheMiss("unsafe_cache") from None
+    raise CacheMiss("unsafe_cache")
 
 
 def _check_ancestor(fd):
@@ -92,9 +100,10 @@ def _check_ancestor(fd):
 
 
 @contextmanager
-def root_fd(root, *, create=False):
+def root_fd(root, *, create=False, run_root=None):
     if os.name != "posix":
         raise CacheMiss("cache_unsupported")
+    workspace_ids = _workspace_ids(root, run_root)
     # Descriptor traversal rejects symlinks and checkout ancestors. Only the
     # cache directory and its immediate parent may be created.
     try:
@@ -103,12 +112,18 @@ def root_fd(root, *, create=False):
             with ExitStack() as stack:
                 for index, part in enumerate(root.parts[1:]):
                     _check_ancestor(fd)
+                    # Distinct path spellings can identify the same workspace.
+                    if workspace_ids and _directory_id(os.fstat(fd)) == workspace_ids[0]:
+                        raise CacheMiss("unsafe_cache")
                     leaf = index == len(root.parts) - 2
                     fd = stack.enter_context(
                         _dir(fd, part, create=create and index >= len(root.parts) - 3,
                              private=leaf)
                     )
                 _check_ancestor(fd)
+                # An existing cache root must also stay outside the workspace's ancestors.
+                if workspace_ids and _directory_id(os.fstat(fd)) in workspace_ids:
+                    raise CacheMiss("unsafe_cache")
                 yield fd
     except FileNotFoundError:
         raise CacheMiss("cache_absent") from None
@@ -127,10 +142,10 @@ def _partition_names(root):
 
 
 @contextmanager
-def partition(root, key, *, write=False):
+def partition(root, key, *, write=False, run_root=None):
     if not _KEY.fullmatch(key):
         raise CacheMiss("unsafe_cache")
-    with root_fd(root, create=write) as fd:
+    with root_fd(root, create=write, run_root=run_root) as fd:
         _lock(fd, exclusive=False)
         try:
             os.stat(key, dir_fd=fd, follow_symlinks=False)
@@ -239,12 +254,12 @@ def _candidates(part, now, remove_all):
     return [_PENDING] if staged else None
 
 
-def prune(root, *, apply=False, remove_all=False):
+def prune(root, *, apply=False, remove_all=False, run_root=None):
     """Return aggregate counts. This operation never opens cached records."""
     entries = removed_bytes = 0
     status = "pruned" if apply else "preview"
     try:
-        with root_fd(root) as fd:
+        with root_fd(root, run_root=run_root) as fd:
             # A running partition reader/writer holds a shared root lock.
             _lock(fd, exclusive=True)
             now = time()

@@ -232,6 +232,48 @@ class IndexTests(IndexFixture):
         self.assertEqual(result.report["reason"], "cache_unavailable")
         self.assertEqual(result.graph, self.call(no_cache=True).graph)
 
+    def test_workspace_overlap_is_refused_in_both_directions(self):
+        workspace = self.root / "workspace"
+        workspace.mkdir()
+        parent = workspace / "nested"
+        result = self.call(cache_parent=parent, workspace_root=workspace)
+        self.assertEqual((result.report["status"], result.report["reason"]), ("miss", "unsafe_cache"))
+        self.assertFalse(parent.exists())
+
+        self.assertEqual(self.call(workspace_root=workspace).report["status"], "stored")
+        entry = self.entry()
+        workspace_inside_cache = entry.parent / "workspace"
+        workspace_inside_cache.mkdir()
+        result = self.call(workspace_root=workspace_inside_cache)
+        self.assertEqual((result.report["status"], result.report["reason"]), ("miss", "unsafe_cache"))
+        self.assertTrue(entry.is_file())
+
+    def test_workspace_overlap_is_refused_through_case_aliases(self):
+        workspace = self.root / "Workspace"
+        workspace.mkdir()
+        alias = workspace.with_name("workspace")
+        if not alias.exists() or not alias.samefile(workspace):
+            self.skipTest("requires a case-insensitive filesystem")
+
+        parent = alias / "nested"
+        result = self.call(cache_parent=parent, workspace_root=workspace)
+        self.assertEqual((result.report["status"], result.report["reason"]), ("miss", "unsafe_cache"))
+        self.assertFalse(parent.exists())
+
+        # Establish a valid cache before supplying a workspace inside its physical root.
+        self.assertEqual(self.call(cache_parent=workspace).report["status"], "stored")
+        cache = workspace / store._DIRECTORY
+        entry, = cache.glob("*/index.json")
+        published = entry.read_bytes()
+        workspace_inside_cache = cache / "new-workspace"
+        workspace_inside_cache.mkdir()
+        options = {"cache_parent": alias, "workspace_root": workspace_inside_cache}
+        result = self.call(**options)
+        self.assertEqual((result.report["status"], result.report["reason"]), ("miss", "unsafe_cache"))
+        self.assertEqual(self.call(inspect, **options)["reason"], "unsafe_cache")
+        self.assertEqual(prune(apply=True, remove_all=True, **options)["status"], "unsafe_cache")
+        self.assertEqual(entry.read_bytes(), published)
+
     def test_corruption_schema_and_hardlink_recovery(self):
         self.assertEqual(self.call().report["status"], "stored")
         path = self.entry()
