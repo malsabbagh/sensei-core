@@ -62,6 +62,7 @@ def probe(name, *options):
             cwd=tmp,
             env=env,
             capture_output=True,
+            check=False,
             timeout=300,
             stdin=subprocess.DEVNULL,
         )
@@ -72,8 +73,6 @@ def probe(name, *options):
 
 
 def run(builds, wheels):
-    # Only the source-only evaluation package, never src/, is placed on the path.
-    sys.path.insert(0, str(HERE.parent))
     from integration import evaluate
     from integration.contract import DISTRIBUTIONS, PRODUCTS, SCHEMA
 
