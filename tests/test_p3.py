@@ -216,6 +216,20 @@ class BoundaryTests(unittest.TestCase):
                     dispatch(boundary, packet, calls.append, channel, isolated=True)
         self.assertEqual(calls, [])
 
+    def test_prepare_refuses_attachment_identity_changed_by_recognizer(self):
+        attachment = Attachment("notes.txt", b"synthetic attachment")
+        for value in (attachment.name, attachment.media_type):
+            def recognize(text, expected=value):
+                return [Finding("name", 0, len(text))] if text == expected else []
+
+            with self.subTest(value=value), PrivacySession(recognizer=recognize) as task:
+                boundary = Boundary(task)
+                with self.assertRaisesRegex(PrivacyError, "^projection_path_treatment$"):
+                    prepared(
+                        boundary, payload={"text": "fixture@example.org"}, attachments=(attachment,),
+                    )
+                self.assertEqual(task._aliases, {})
+
     def test_expansion_is_measured_before_send_and_projection_is_atomic(self):
         http = FakeHttp()
         with PrivacySession() as task:

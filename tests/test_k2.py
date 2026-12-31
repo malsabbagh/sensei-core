@@ -1,13 +1,14 @@
 """Private cache behavior with synthetic pinned repositories."""
 
 import argparse
+import errno
 import io
 import json
 import os
 import stat
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
@@ -20,6 +21,7 @@ from test_k1 import _create
 from sensei_core.knowledge import _index_store as store
 from sensei_core.knowledge import build_graph
 from sensei_core.knowledge.index import Grant, IndexError, add_cli, index, inspect, prune
+from sensei_core.privacy import PrivacyError
 
 SOURCES = {
     "pkg/__init__.py": b"",
@@ -129,6 +131,50 @@ class IndexTests(IndexFixture):
                          ("refused", "privacy_refused"))
         self.assertNotIn(symbol, json.dumps(result.report))
         self.assertFalse(list(self.parent.glob(f"{store._DIRECTORY}/*/*")))
+
+    def test_exception_before_publication_releases_cache_and_preserves_entry(self):
+        initial = self.call()
+        entry = self.entry()
+        published = entry.read_bytes()
+        lock = store._lock
+        for step, rebuild in (("partition", False), ("_records", False), ("_build", True)):
+            with self.subTest(step=step):
+                locked = []
+                failure = PrivacyError("synthetic_cache_failure")
+
+                def lock_and_record(fd, *, exclusive, record=locked, fault=step, error=failure):
+                    lock(fd, exclusive=exclusive)
+                    record.append((fd, exclusive))
+                    if fault == "partition" and exclusive:
+                        raise error
+
+                injection = (
+                    nullcontext()
+                    if step == "partition"
+                    else patch(f"sensei_core.knowledge.index.{step}", side_effect=failure)
+                )
+                with (
+                    patch.object(store, "_lock", side_effect=lock_and_record),
+                    injection,
+                    self.assertRaisesRegex(PrivacyError, "^synthetic_cache_failure$"),
+                ):
+                    self.call(rebuild=rebuild)
+                leaked = []
+                for fd, _ in locked:
+                    try:
+                        os.fstat(fd)
+                    except OSError as exc:
+                        self.assertEqual(exc.errno, errno.EBADF)
+                    else:
+                        os.close(fd)
+                        leaked.append(fd)
+                self.assertEqual(leaked, [], "Cache left locked descriptors open.")
+                self.assertEqual([exclusive for _, exclusive in locked], [False, True])
+                self.assertEqual(entry.read_bytes(), published)
+                self.assertEqual(list(entry.parent.iterdir()), [entry])
+                recovered = self.call()
+                self.assertEqual(recovered.report["status"], "hit")
+                self.assertEqual(recovered.graph, initial.graph)
 
     def test_interruption_and_competing_reader_keep_complete_snapshot(self):
         initial = self.call()
