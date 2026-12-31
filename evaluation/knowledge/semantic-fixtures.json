@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "limits": {"count": 2, "bytes": 300},
+  "cases": {
+    "abbreviation": {
+      "task": "Correct TTL rounding.",
+      "query": [3, 0, 0],
+      "files": {
+        "contract.md": {"text": "Retain the documented time boundary.\n", "vector": [0, 0, 1]},
+        "freshness.py": {"text": "def seconds_remaining(): return 1\n", "vector": [3, 0, 0]},
+        "ttl_ui.py": {"text": "def ttl_rounding_label(): return 2\n", "vector": [0, 3, 0]}
+      },
+      "required": ["freshness.py"]
+    },
+    "ambiguous": {
+      "task": "Fix cache.py index when keys collide.",
+      "query": [3, 0, 0],
+      "files": {
+        "cache.py": {"text": "def index(keys): return dict.fromkeys(keys)\n", "vector": [1, 1, 0]},
+        "contract.md": {"text": "Retain the documented key behavior.\n", "vector": [0, 0, 1]},
+        "directory.py": {"text": "def index(keys): return sorted(keys)\n", "vector": [3, 0, 0]}
+      },
+      "required": ["cache.py"]
+    },
+    "renamed": {
+      "task": "Correct a pending queue shipment.",
+      "query": [0, 3, 0],
+      "files": {
+        "contract.md": {"text": "Retain the documented delivery behavior.\n", "vector": [0, 0, 1]},
+        "dispatch.py": {"text": "def schedule_parcel(): return 1\n", "vector": [0, 3, 0]},
+        "shipping.py": {"text": "def pending_queue_label(): return 2\n", "vector": [3, 0, 0]}
+      },
+      "required": ["dispatch.py"]
+    },
+    "same_name": {
+      "task": "Fix service.run for the command handler.",
+      "query": [3, 0, 0],
+      "files": {
+        "archive.py": {"text": "def run(): return 2\n", "vector": [3, 0, 0]},
+        "contract.md": {"text": "Retain the documented command behavior.\n", "vector": [0, 0, 1]},
+        "service.py": {"text": "def run(): return 1\n", "vector": [3, 0, 0]}
+      },
+      "required": ["service.py"]
+    },
+    "vocabulary": {
+      "task": "Adjust the checkout receipt for refunded items.",
+      "query": [0, 3, 0],
+      "files": {
+        "checkout.py": {"text": "from reversal import credit\ndef receipt(): return credit()\n", "vector": [3, 0, 0]},
+        "contract.md": {"text": "Retain the documented checkout behavior.\n", "vector": [0, 0, 1]},
+        "reversal.py": {"text": "def credit(): return 0\n", "vector": [0, 3, 0]}
+      },
+      "required": ["reversal.py"]
+    }
+  }
+}
