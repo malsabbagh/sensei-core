@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import ast
-from collections import defaultdict
-from dataclasses import dataclass, field
 import io
 import tokenize
 import warnings
+from collections import defaultdict
+from dataclasses import dataclass, field
 
 from ._records import Fact, Span, digest
 
@@ -292,7 +292,7 @@ class Resolver:
     def _module_reference(self, raw, path, current, tail=(), depth=0):
         if depth >= 12:
             return None, None, "resolution_limit"
-        target = self._absolute(raw, current, path.rsplit("/", 1)[-1] == "__init__.py")
+        target = self._absolute(raw, current, path.rsplit("/", 1)[-1] in {"__init__.py", "__init__.pyi"})
         if not target:
             return None, None, "missing_peer"
         parts = (*target.split("."), *tail)

@@ -2,22 +2,31 @@
 
 from __future__ import annotations
 
+import os
+import re
+import subprocess
+import sys
 from collections import defaultdict
 from collections.abc import Iterable, MutableMapping
 from dataclasses import asdict, replace
 from hashlib import sha256
 from itertools import islice
-import os
 from pathlib import Path
-import re
-import subprocess
-import sys
 from time import monotonic
 
 from ._python import ParseGap, Resolver, collect, dump_syntax, load_syntax, make_fact
 from ._records import (
-    EXTRACTOR_VERSION, RESOLUTION_VERSION, DocumentLink, Edge, File, Gap, Graph, Limits,
-    Snapshot, Span, digest,
+    EXTRACTOR_VERSION,
+    RESOLUTION_VERSION,
+    DocumentLink,
+    Edge,
+    File,
+    Gap,
+    Graph,
+    Limits,
+    Snapshot,
+    Span,
+    digest,
 )
 
 _OID = re.compile(r"[a-f0-9]{40}(?:[a-f0-9]{24})?")
@@ -25,6 +34,7 @@ _DOC_LINK = re.compile(r"\]\(([^\s()#]+)(?:#[^\s()]*)?\)")
 _DOCUMENT_KINDS = {"policy", "adr", "instructions", "contract", "interface"}
 _REGULAR = {"100644", "100755"}
 _FIRST_LINE = Span(1, 0, 1, 0)
+_DEFAULT_LIMITS = Limits()
 _MAX = Limits(1024, 512 * 1024, 8 * 1024 * 1024, 20_000, 80, 48_000, 48_000)
 _GRAMMAR = f"{sys.implementation.name}-{sys.version_info.major}.{sys.version_info.minor}"
 
@@ -163,18 +173,24 @@ def _decode(data):
         raise ParseGap("invalid_utf8") from None
 
 
-def _document_facts(file, text):
+def _document_facts(file, text, limits):
     facts = [make_fact(file.blob, "document", "", _FIRST_LINE)]
     references = []
     if file.path.endswith(".md"):
         for line, value in enumerate(text.splitlines(), 1):
+            offset = previous = 0
             for match in _DOC_LINK.finditer(value):
                 link = match[1]
                 if _path(link) and ":" not in link:
                     target = "/".join(filter(None, (file.path.rpartition("/")[0], link)))
-                    span = Span(line, len(value[:match.start(1)].encode()), line,
-                                len(value[:match.end(1)].encode()))
+                    start, end = match.span(1)
+                    column = offset + len(value[previous:start].encode())
+                    offset = column + len(link.encode())
+                    previous = end
+                    span = Span(line, column, line, offset)
                     references.append((target, span))
+                    if len(references) > limits.max_ast_nodes:
+                        raise ParseGap("parse_limit")
     return tuple(facts), references
 
 
@@ -223,7 +239,7 @@ def _extract_files(root, deadline, entries, sizes, snapshot, syntax_cache):
                             syntax_cache[key] = dump_syntax(parsed)
                     facts = parsed.facts
                 else:
-                    facts, references = _document_facts(file, _decode(data))
+                    facts, references = _document_facts(file, _decode(data), limits)
                 if facts_seen + len(facts) > limits.max_facts:
                     raise ParseGap("fact_limit")
                 facts_seen += len(facts)
@@ -290,9 +306,10 @@ def _edges(files, syntax, docs, documents, gaps, maximum):
         if file.kind == "instructions":
             parent = path.rpartition("/")[0]
             for target in syntax:
-                if not parent or target.startswith(parent + "/"):
-                    if not add(Edge(file.id, files[target].id, "instructions", _FIRST_LINE, file.facts[0].id)):
-                        return edges
+                if (not parent or target.startswith(parent + "/")) and not add(
+                    Edge(file.id, files[target].id, "instructions", _FIRST_LINE, file.facts[0].id)
+                ):
+                    return edges
     for doc in documents:
         file = files.get(doc.path)
         if file is None or file.status != "covered" or doc.path not in docs and file.kind != "interface":
@@ -342,7 +359,7 @@ def build_graph(
     commit: str,
     tree: str,
     paths: Iterable[str],
-    limits: Limits = Limits(),
+    limits: Limits = _DEFAULT_LIMITS,
     module_roots: tuple[str, ...] = (".", "src"),
     documents: Iterable[DocumentLink] = (),
     syntax_cache: MutableMapping[str, dict] | None = None,
@@ -360,7 +377,7 @@ def build_graph(
     roots = tuple(sorted(set(module_roots), key=lambda root: (-len(root), root)))
     commit, tree = _pin(commit), _pin(tree)
     if isinstance(paths, (str, bytes)):
-        raise ValueError("invalid_scope")
+        raise TypeError("invalid_scope")
     selected = tuple(islice(paths, limits.max_files + 1))
     scope = tuple(sorted({p for p in selected if _path(p)}))
     snapshot = Snapshot(commit, tree, digest(scope), roots, _GRAMMAR,
