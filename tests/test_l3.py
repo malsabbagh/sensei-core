@@ -48,7 +48,10 @@ def on_signal(sig, frame):
 
 signal.signal(signal.SIGTERM, on_signal)
 if child is not None:
-    (root / "child.pid").write_text(str(child.pid))
+    # The host may signal our process group as soon as child.pid appears.
+    pending = root / "child.pid.tmp"
+    pending.write_text(str(child.pid))
+    pending.replace(root / "child.pid")
 
 def guard(event, args):
     if event.startswith("socket.") or event in ("subprocess.Popen", "os.system"):
@@ -180,12 +183,12 @@ class FakeHost:
             try:
                 return self._capture(process, launch, canceled)
             finally:
-                if self.cancellation_path.is_file():
-                    self.child_pid = int(self.cancellation_path.read_text())
-                for stream in (process.stdin, process.stdout, process.stderr):
-                    stream.close()
                 if process.returncode is None:
                     self._stop(process)
+                for stream in (process.stdin, process.stdout, process.stderr):
+                    stream.close()
+                if self.cancellation_path.is_file():
+                    self.child_pid = int(self.cancellation_path.read_text())
 
     @staticmethod
     def _stop(process):
