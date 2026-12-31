@@ -33,6 +33,7 @@ from sensei_core.knowledge.enrichment import (
 )
 from sensei_core.privacy import Boundary, PrivacySession
 from sensei_core.providers.api import Admission, HostGrant, HttpReply
+from sensei_core.usage import UsageError
 from sensei_core.usage.budget import BudgetPolicy, LedgerState, Reservations, Resources
 
 REPO = "billing"
@@ -319,6 +320,35 @@ class EnrichmentTests(unittest.TestCase):
             self.assertEqual(len(host.sends), 1)
             self.assertEqual(ledger.inspect().in_flight, 1)
         self.assertFalse(list(self.out.iterdir()))
+
+    def test_not_sent_reports_budget_hold_if_release_is_unconfirmed(self):
+        plan = self.plan()
+        cases = (
+            ("admit", False, None, "released"),
+            ("admit", False, UsageError("private ledger refusal"), "reserved"),
+            ("admit", False, OSError("private ledger outage"), "reserved"),
+            ("credential", None, None, "in_flight"),
+        )
+        for method, decision, release_error, expected_state in cases:
+            with self.subTest(method=method, state=expected_state), PrivacySession() as task:
+                host = FakeHost()
+                boundary = Boundary(task)
+                memory = MemoryLedger()
+                ledger = Reservations(memory, authority="review")
+                request = self.grant_request(plan, boundary, host)
+                with (
+                    patch.object(host, method, return_value=decision),
+                    patch.object(ledger, "release", wraps=ledger.release, side_effect=release_error),
+                ):
+                    if expected_state == "released":
+                        result = self.invoke(plan, boundary, host, ledger, **request)
+                        self.assertEqual((result.state, result.reason), ("not_sent", "budget_denied"))
+                    else:
+                        with self.assertRaisesRegex(EnrichmentError, "^enrichment_budget_hold$"):
+                            self.invoke(plan, boundary, host, ledger, **request)
+                self.assertEqual(memory.state.reservations[0].state, expected_state)
+                self.assertEqual(ledger.inspect().held.calls, int(expected_state != "released"))
+                self.assertFalse(host.sends)
 
     def test_synthetic_held_out_comparison_and_required_evidence_independence(self):
         plan = self.plan()

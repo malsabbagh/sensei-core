@@ -9,6 +9,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -205,6 +206,29 @@ class IndexTests(IndexFixture):
         self.assertEqual(result.report["reason"], "unsafe_cache")
         self.assertEqual(prune(cache_parent=self.parent, apply=True, remove_all=True)["entries"], 0)
         self.assertEqual(evidence.read_bytes(), b"native fixture evidence")
+
+    def test_corrupt_graph_hydration_misses_and_recovers(self):
+        initial = self.call()
+        path = self.entry()
+        original = path.read_bytes()
+        record = json.loads(original.partition(b"\n")[2])
+        record["records"]["snapshots"][0]["graph"]["files"][0]["status"] = [[None]]
+        payload = store._canonical(record)
+        corrupt = sha256(payload).hexdigest().encode("ascii") + b"\n" + payload
+        path.write_bytes(corrupt)
+
+        self.assertEqual(self.call(inspect)["reason"], "cache_corrupt")
+        self.assertEqual(path.read_bytes(), corrupt)
+        rebuilt = self.call()
+        self.assertEqual(
+            (rebuilt.report["status"], rebuilt.report["reason"]), ("stored", "cache_corrupt"),
+        )
+        self.assertEqual(rebuilt.graph, initial.graph)
+
+        with patch("sensei_core.knowledge.index._unpack", side_effect=RecursionError):
+            self.assertEqual(self.call(inspect)["reason"], "cache_corrupt")
+        self.assertEqual(path.read_bytes(), original)
+        self.assertFalse(path.with_name(store._PENDING).exists())
 
     def test_prune_preview_ages_and_recovers_cache_files_only(self):
         self.call()

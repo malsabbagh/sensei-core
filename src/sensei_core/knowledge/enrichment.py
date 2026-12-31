@@ -420,9 +420,8 @@ def invoke_enrichment(
     if result.state == "not_sent":
         try:
             reservations.release(reservation)
-        except UsageError:
-            # The original host owns all resolution once dispatch could have begun.
-            pass
+        except Exception:  # noqa: BLE001 - Report a hold if the product ledger cannot confirm release.
+            raise EnrichmentError("enrichment_budget_hold") from None
     return result
 
 

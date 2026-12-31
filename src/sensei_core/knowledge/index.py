@@ -184,8 +184,10 @@ def _unpack(request, entry):
     files = []
     for record in data["files"]:
         fields = dict(record)
-        if fields["path"] not in request.inventory or (
-            request.inventory[fields["path"]][2] != fields["blob"]
+        if (
+            fields["path"] not in request.inventory
+            or request.inventory[fields["path"]][2] != fields["blob"]
+            or fields["status"] not in ("covered", "incomplete", "unsupported")
         ):
             raise store.CacheMiss("cache_corrupt")
         fields["facts"] = tuple(
@@ -225,7 +227,7 @@ def _records(fd, request):
             raise ValueError
         entry = next((item for item in snapshots if item["tree"] == request.tree), None)
         graph = _unpack(request, entry) if entry and entry["inventory"] == request.inventory_digest else None
-    except (KeyError, TypeError, ValueError, AttributeError):
+    except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
         raise store.CacheMiss("cache_corrupt") from None
     return records, graph, size, published
 
