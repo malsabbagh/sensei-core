@@ -107,7 +107,14 @@ def run(builds, wheels):
     checks["privacy_corpus"] = probe("privacy_score.py")
     checks["routes"] = probe("routes.py")
     checks["static_retry"] = probe("retry_pilot.py")
-    checks["observed_retry"] = probe("qa_pilot.py")
+    checks["observed_retry"] = probe("qa_pilot.py", "--qualify-shared-candidate")
+    shared_candidate = checks["observed_retry"]["controls"]["service_only"]["shared_candidate"]
+    check(
+        shared_candidate["deployment"] == "hold"
+        and shared_candidate["numeric_static_join"] == "unverified"
+        and set(shared_candidate["readers"]) == set(PRODUCTS)
+        and all(row["allowed"] == "verified" for row in shared_candidate["readers"].values())
+    )
     matrix = evaluate(doc, wheels=wheels)
     check(matrix["projection"]["status"] == "projection_verified")
     # Receipt, recovery, platform and vendor proofs must be supplied separately.
@@ -127,7 +134,11 @@ def main():
     parser.add_argument("--wheel", required=True, action="append", metavar="PRODUCT=FILE")
     args = parser.parse_args()
     try:
-        sys.path.insert(0, str(HERE.parent))
+        # The evaluator ships as a sibling source directory. Isolated mode does
+        # not add it to sys.path, and the product wheels remain the import source.
+        evaluator = HERE.parent
+        check((evaluator / "integration" / "__init__.py").is_file())
+        sys.path.insert(0, str(evaluator))
         from integration import read_document
 
         paths = {}
@@ -142,6 +153,7 @@ def main():
         OSError,
         KeyError,
         PackageNotFoundError,
+        ImportError,
         subprocess.SubprocessError,
     ):
         print(json.dumps({"passed": False, "decision": "hold"}))

@@ -22,12 +22,16 @@ class Evidence:
     def __init__(self, verify):
         self.verify = verify
         self.changed_seen = False
+        self.changed_verified = False
 
     def __call__(self, packet, **options):
         serialized = json.dumps(packet)
-        if _TEXT in serialized and _CANARY not in serialized and "[SENSEI-" in serialized:
-            self.changed_seen = True
-        return self.verify(packet, **options)
+        projected = _TEXT in serialized and _CANARY not in serialized and "[SENSEI-" in serialized
+        self.changed_seen |= projected
+        result = self.verify(packet, **options)
+        # The active Core verifier rejects aliases that it did not issue.
+        self.changed_verified |= projected and result is None
+        return result
 
 
 def _must(condition, reason):
@@ -209,6 +213,7 @@ def _evaluate(name, check, privacy, aliases):
         session = privacy.PrivacySession()
         verifier = Evidence(session.require_clean)
         raw, changed, revoked, foreign = check(module, session, verifier, aliases)
+        _must(changed != "allowed" or verifier.changed_verified, "projected_alias_unverified")
         _must(raw == revoked == "held", "boundary_allowed_unsafe_input")
         _must(set(foreign.values()) == {"held"}, "boundary_allowed_unissued_alias")
         return {
@@ -233,6 +238,7 @@ def _offline(event, arguments):
 
 def main():
     sys.addaudithook(_offline)
+    importlib.invalidate_caches()
     report = {"version": 1, "products": {}}
     try:
         privacy = importlib.import_module("sensei_core.privacy")

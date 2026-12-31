@@ -209,11 +209,17 @@ its **synthetic retry fixtures** offline in temporary environments.
 | Privacy scoring | Measure disclosures and unnecessary masking against the synthetic labeled cases. |
 | [Route compatibility and usage](../evaluation/snapshots/ROUTES.md) | Check all four hosts against an admitted route and a changed destination. Compare estimates, replay and unknown charges. |
 | Shared static retry example | Manager uses independently supplied attempt observations. Code checks Review's native assessment and computes the service-only scope. Review audits the pinned candidate even though its snapshot omits the gateway. |
-| [QA retry observation](../evaluation/snapshots/QA.md) | Separately prepared synthetic wheels measure actual downstream attempts and preserve error and success behavior. |
+| [QA retry observation](../evaluation/snapshots/QA.md) | Synthetic wheels measure downstream attempts and preserve error and success behavior. All four native readers verify the exact source pins that QA exercises on the service-only candidate. |
 
-The static modules and QA wheels use the same initial and candidate attempt
-counts. They have different source identities. Never join their rows as a
-single candidate or claim that the static assessment dispatched a repair.
+The shared QA candidate retains the native decisions on that exact source
+vector. QA measures nine attempts. Review independently retains the omitted
+gateway and leaves the callback-driven static bound unknown. Manager and
+Code hold without sufficient native evidence. The earlier numeric static
+example uses different source identities and remains a separate control.
+Keep the checkout's `evaluation/` directory intact for the documented
+isolated invocation. The evaluator resolves from that directory and product
+imports resolve from the installed wheels.
+
 The checker deliberately supplies no missing qualification proof. Exit zero
 means the observations passed and the deployment decision stayed on hold.
 Run the full evidence command above with product-owned proofs for any
