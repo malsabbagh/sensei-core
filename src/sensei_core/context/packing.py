@@ -355,12 +355,13 @@ def validate(request: StageRequest, selection: PackingResult | tuple[SelectionRe
     permitted = frozenset(request.permitted_ids)
     binding = None
     omissions = ()
+    held = False
     if type(selection) is PackingResult:
-        if selection.state == "hold":
-            return selection
-        require(selection.state in ("provisional", "no_change"), "invalid_selection")
-        binding = selection._binding
-        omissions = selection.omissions
+        require(selection.state in ("provisional", "no_change", "hold"), "invalid_selection")
+        held = selection.state == "hold"
+        if not held:
+            binding = selection._binding
+            omissions = selection.omissions
         refs = selection.selected
     else:
         refs = selection
@@ -388,6 +389,10 @@ def validate(request: StageRequest, selection: PackingResult | tuple[SelectionRe
             items.append(evidence[ref.id])
     items = tuple(items)
     selected_coverage = _coverage(request, evidence, permitted, {item.id for item in items})
+    if held:
+        # Holds are terminal. Report current diagnostics without reusing prior
+        # request data or letting a formerly held packet reach the finalizer.
+        return _result(request, "hold", selected_coverage, reasons=reasons or (Reason("preview_mismatch"),))
     if binding is not None and not _binding_matches(binding, request, selected_coverage, refs):
         reasons += (Reason("preview_mismatch"),)
     if no_change:

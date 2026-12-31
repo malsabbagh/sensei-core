@@ -214,6 +214,29 @@ class PackingTests(unittest.TestCase):
         self.assertEqual(codes(pack.select(replace(native, native_outcome="hold"))), {"native_hold"})
         callback.assert_not_called()
 
+    def test_terminal_hold_rechecks_current_inputs_without_releasing_a_packet(self):
+        case = request(ranked_ids=())
+        old = pack.select(replace(case, limits=replace(case.limits, wire_bytes=1)), measure_preview=measure)
+        self.assertEqual(old.state, "hold")
+        self.assertTrue(old.selected)
+        changed = replace(case, evidence=(pack.Evidence("entry", b"changed"), *case.evidence[1:]))
+        callback = Mock(side_effect=AssertionError)
+        for current, expected in (
+            (case, "preview_mismatch"),
+            (changed, "selection_mismatch"),
+            (replace(case, native_outcome="hold"), "native_hold"),
+            (replace(case, obligations=(pack.Obligation("fix", ("entry",), kind="existing_fix"),),
+                     native_outcome="no_change"), "preview_mismatch"),
+        ):
+            with self.subTest(reason=expected):
+                result = pack.validate(current, old, measure_final=callback)
+                self.assertEqual(result.state, "hold")
+                self.assertIn(expected, codes(result))
+                self.assertEqual(result.limits, current.limits)
+                self.assertIsNone(result.wire)
+                self.assertEqual(result.omissions, ())
+        callback.assert_not_called()
+
     def test_no_change_rechecks_supplied_refs_and_preview_binding(self):
         case = request(obligations=(pack.Obligation("fix", ("entry",), kind="existing_fix"),))
         preview = pack.select(case, measure_preview=measure)

@@ -60,7 +60,10 @@ validation so the product can apply its current scope and integrity checks.
 3. Use `result.wire` only on `ready`, together with the product's native
    approval and sealed final-boundary output. End the stage on `hold`
    or `no_change`. A `provisional` result requires the remaining data
-   or measurement before dispatch.
+   or measurement before dispatch. Passing a previous hold to `validate`
+   rechecks the current request and supplied references and always holds.
+   If they otherwise agree, `preview_mismatch` requests a fresh preview.
+   This path never measures or releases a packet.
 
 `WireMeasurement` accepts the exact encoded, sanitized bytes for the
 request. It also accepts the disjoint lengths of encoded framing, plan,
