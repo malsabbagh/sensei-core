@@ -19,17 +19,61 @@ _PROBES = Path(__file__).resolve().parents[1] / "evaluation" / "snapshots"
 
 class SnapshotProbeTests(unittest.TestCase):
     def test_isolated_installed_entry_loads_its_evaluator_from_outside_checkout(self):
+        names = ("sensei-core", "code-sensei", "manager-sensei", "review-sensei", "qa-sensei")
+        builds = dict.fromkeys(names, {"revision": "a" * 40, "version": "1.0", "sha256": "b" * 64})
+        missing_pin = {name: build for name, build in builds.items() if name != "qa-sensei"}
+        invalid_pin = {**builds, "qa-sensei": {**builds["qa-sensei"], "sha256": "invalid"}}
         with tempfile.TemporaryDirectory() as temporary:
-            pins = Path(temporary) / "invalid-builds.json"
-            pins.write_text("{}", encoding="utf-8")
+            pins = Path(temporary).resolve() / "builds.json"
+            argv = [sys.executable, "-IB", str(_PROBES / "installed.py"), "--builds", str(pins)]
+            for name in names:
+                argv.extend(("--wheel", f"{name}={os.devnull}"))
+            for label, document, reason in (
+                ("missing_pin", json.dumps(missing_pin), "invalid_build_pins"),
+                ("invalid_pin", json.dumps(invalid_pin), "invalid_build_pins"),
+                ("invalid_json", "{", "invalid_build_pins"),
+                ("unusable_wheels", json.dumps(builds), "installed_verification_failed"),
+            ):
+                with self.subTest(case=label):
+                    pins.write_text(document, encoding="utf-8")
+                    outcome = subprocess.run(
+                        argv, cwd=temporary, capture_output=True, check=False, timeout=10,
+                    )
+                    self.assertEqual(outcome.returncode, 1, outcome.stderr)
+                    self.assertEqual(outcome.stderr, b"")
+                    self.assertEqual(json.loads(outcome.stdout), {
+                        "passed": False, "decision": "hold", "reason": reason,
+                    })
+
+    def test_privacy_probe_installs_a_real_offline_audit_hook(self):
+        # Keep the permanent hook in a separate process with no site packages.
+        # Synthetic events exercise the hook without performing the operations.
+        script = """
+import runpy
+import sys
+
+probe = runpy.run_path(sys.argv[1])
+if probe["main"]() != 1:
+    raise AssertionError("Expected the missing backend to put the isolated probe on hold")
+sys.audit("fixture.safe_event")
+effects = ("socket.__new__", "socket.connect", "subprocess.Popen", "os.system", "os.posix_spawn")
+for event in effects:
+    try:
+        sys.audit(event)
+    except probe["ContractError"] as error:
+        if str(error) != "offline_effect_refused":
+            raise
+    else:
+        raise AssertionError(f"Audit hook allowed {event}")
+"""
+        with tempfile.TemporaryDirectory() as temporary:
             outcome = subprocess.run(
-                [sys.executable, "-IB", str(_PROBES / "installed.py"), "--builds", str(pins),
-                 "--wheel", f"sensei-core={os.devnull}"],
+                [sys.executable, "-ISB", "-c", script, str(_PROBES / "check_privacy.py")],
                 cwd=temporary, capture_output=True, check=False, timeout=10,
             )
-        self.assertEqual(outcome.returncode, 1)
+        self.assertEqual(outcome.returncode, 0, outcome.stderr)
         self.assertEqual(outcome.stderr, b"")
-        self.assertEqual(json.loads(outcome.stdout), {"passed": False, "decision": "hold"})
+        self.assertEqual(json.loads(outcome.stdout)["reason"], "core_backend_unavailable")
 
     def test_forged_marker_does_not_count_as_verified_projection(self):
         probe = runpy.run_path(str(_PROBES / "check_privacy.py"))

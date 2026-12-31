@@ -13,6 +13,10 @@ from zipfile import ZipFile
 HERE = Path(__file__).resolve().parent
 
 
+class InvalidBuildPins(ValueError):
+    """Missing or malformed build pins for the installed probes."""
+
+
 def check(condition):
     if not condition:
         raise ValueError("installed verification failed")
@@ -74,9 +78,10 @@ def probe(name, *options):
 
 def run(builds, wheels):
     from integration import evaluate
-    from integration.contract import DISTRIBUTIONS, PRODUCTS, SCHEMA
+    from integration.contract import DISTRIBUTIONS, PRODUCTS, SCHEMA, EvidenceError, validate_input
 
-    check(set(wheels) == set(builds) == set(DISTRIBUTIONS))
+    if type(builds) is not dict or set(builds) != set(DISTRIBUTIONS):
+        raise InvalidBuildPins
     doc = {
         "schema": SCHEMA,
         "builds": builds,
@@ -85,6 +90,11 @@ def run(builds, wheels):
         "rows": [],
         "targets": [],
     }
+    try:
+        validate_input(doc)
+    except EvidenceError:
+        raise InvalidBuildPins from None
+    check(set(wheels) == set(DISTRIBUTIONS))
     verified = evaluate(doc, wheels=wheels)
     check(all(row["status"] == "wheel_verified" for row in verified["builds"].values()))
     members = {name: check_members(name, wheels[name], builds[name]) for name in DISTRIBUTIONS}
@@ -140,13 +150,20 @@ def main():
         check((evaluator / "integration" / "__init__.py").is_file())
         sys.path.insert(0, str(evaluator))
         from integration import read_document
+        from integration.contract import EvidenceError
 
         paths = {}
         for pair in args.wheel:
             name, separator, path = pair.partition("=")
             check(separator and name not in paths and path)
             paths[name] = path
-        result = run(read_document(args.builds), paths)
+        try:
+            builds = read_document(args.builds)
+        except EvidenceError:
+            raise InvalidBuildPins from None
+        result = run(builds, paths)
+    except InvalidBuildPins:
+        reason = "invalid_build_pins"
     except (
         ValueError,
         TypeError,
@@ -156,10 +173,12 @@ def main():
         ImportError,
         subprocess.SubprocessError,
     ):
-        print(json.dumps({"passed": False, "decision": "hold"}))
-        return 1
-    print(json.dumps(result, sort_keys=True))
-    return 0
+        reason = "installed_verification_failed"
+    else:
+        print(json.dumps(result, sort_keys=True))
+        return 0
+    print(json.dumps({"passed": False, "decision": "hold", "reason": reason}, sort_keys=True))
+    return 1
 
 
 if __name__ == "__main__":
