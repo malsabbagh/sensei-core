@@ -97,6 +97,7 @@ _ROLE_ADJUSTMENT = {
     "test_design": (0, 4, 0, 0, 0),
 }
 _MAX_BUDGET = RankBudget(1024, 64, 8, 64, 1024)
+_DEFAULT_SIGNALS = TaskSignals()
 
 
 @dataclass(frozen=True)
@@ -303,7 +304,7 @@ def rank_evidence(
     budget: RankBudget,
     policy: RankPolicy,
     profile: str = "generic",
-    signals: TaskSignals = TaskSignals(),
+    signals: TaskSignals = _DEFAULT_SIGNALS,
     history: Iterable[HistorySignal] = (),
 ) -> Ranking:
     """Apply authorization and pinned provenance before ranking any evidence."""

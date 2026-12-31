@@ -9,15 +9,20 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
 from sensei_core.cli import Parser
-from sensei_core.workspace import add_cli, add_doctor_args, doctor_workspace
-from sensei_core.workspace import inspect_workspace, verify_checkpoint
+from sensei_core.workspace import (
+    add_cli,
+    add_doctor_args,
+    doctor_workspace,
+    inspect_workspace,
+    verify_checkpoint,
+)
 
-NOW = datetime(2026, 2, 1, 12, tzinfo=timezone.utc)
+NOW = datetime(2026, 2, 1, 12, tzinfo=UTC)
 FRESH = {"mode": "fresh_readback", "observed_at": NOW.isoformat()}
 PRODUCT = "manager-sensei"
 REPOSITORY = "synthetic:sample"
@@ -145,12 +150,14 @@ class WorkspaceTests(unittest.TestCase):
         }
 
     def verify(self, **overrides):
-        args = dict(root=self.root, product=PRODUCT, run_namespace=self.ns, checkpoint=CHECKPOINT,
-                    stage_id=STAGE, now=NOW)
+        args = {
+            "root": self.root, "product": PRODUCT, "run_namespace": self.ns,
+            "checkpoint": CHECKPOINT, "stage_id": STAGE, "now": NOW,
+        }
         return verify_checkpoint(**(args | overrides))
 
     def inspect(self, **overrides):
-        args = dict(root=self.root, product=PRODUCT, run_namespace=self.ns, now=NOW)
+        args = {"root": self.root, "product": PRODUCT, "run_namespace": self.ns, "now": NOW}
         return inspect_workspace(**(args | overrides))
 
     def assert_outcome(self, report, status, reason, code):

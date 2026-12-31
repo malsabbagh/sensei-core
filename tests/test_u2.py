@@ -11,10 +11,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
 
+from test_u1 import RATE, receipt
+
 from sensei_core.cli import Parser
 from sensei_core.usage import UsageError, add_cli, encode_receipts
 from sensei_core.usage.budget import BudgetPolicy, LedgerState, Reservations, Resources, Settlement
-from test_u1 import RATE, receipt
 
 
 class SqliteFixtureLedger:
@@ -68,10 +69,10 @@ class BudgetTests(unittest.TestCase):
             budget = Reservations(ledger, authority="manager", coordinator="manager")
             ready = Barrier(2)
 
-            def race(key):
+            def race(key, reservations=budget):
                 ready.wait(3)
                 try:
-                    return reserve(budget, key).reservation.key
+                    return reserve(reservations, key).reservation.key
                 except UsageError as error:
                     return str(error)
 
@@ -81,7 +82,7 @@ class BudgetTests(unittest.TestCase):
             winner = next(value for value in results if value != "budget_exceeded")
             self.assertFalse(reserve(budget, winner).changed)
             self.assertTrue(budget.begin_dispatch(winner).changed)
-            del budget, ledger
+            del race, budget, ledger
 
             restarted = Reservations(SqliteFixtureLedger(database), authority="manager",
                                      coordinator="manager")

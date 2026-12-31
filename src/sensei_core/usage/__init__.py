@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from decimal import Context, Decimal, ROUND_HALF_EVEN, localcontext
+from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 
 _VERSION = 1
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
@@ -308,7 +308,10 @@ class Cost:
     missing: tuple[str, ...] = ()
 
 
-def price(receipt: Receipt, book: PriceBook = PriceBook()) -> Cost:
+_EMPTY_PRICE_BOOK = PriceBook()
+
+
+def price(receipt: Receipt, book: PriceBook = _EMPTY_PRICE_BOOK) -> Cost:
     """Price known disjoint units, retaining absent or uncertain components."""
     currency = receipt.currency
     if receipt.source == "subscription":

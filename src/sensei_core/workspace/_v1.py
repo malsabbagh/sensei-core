@@ -17,7 +17,7 @@ ARTIFACT = "sensei.workspace.artifact-ref/1.0"
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _NAMESPACE = re.compile(r"[A-Za-z0-9._-]{1,48}--[0-9a-f]{12}")
-_MEDIA = re.compile(r"[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*", re.I | re.A)
+_MEDIA = re.compile(r"[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*", re.IGNORECASE | re.ASCII)
 _CHECKPOINT_FILE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,238}\.checkpoint\.json")
 
 AUTHORITY_MODES = (

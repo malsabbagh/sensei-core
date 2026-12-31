@@ -347,7 +347,7 @@ class NativeTests(unittest.TestCase):
                 grant, host = self.grant(boundary, scenario=scenario)
                 host.force_late = scenario == "late"
 
-                def canceled():
+                def canceled(scenario=scenario, host=host):
                     return scenario == "wait" and host.cancellation_path is not None and (
                         host.cancellation_path.is_file()
                     )
