@@ -9,10 +9,6 @@ from ._records import Graph
 
 _SCOPE_EDGES = {"policy", "adr", "instructions", "contract", "interface"}
 _CALL_EDGES = {"call", "decorator"}
-_PARTIAL = {
-    "blob_unavailable", "byte_limit", "fact_limit", "file_limit", "git_unavailable", "graph_limit",
-    "invalid_pin", "parse_limit", "resolution_limit", "unavailable_document",
-}
 
 
 @dataclass(frozen=True, order=True)
@@ -120,9 +116,8 @@ def compare(base_request, base, target_request, target):
         for revision, gaps in (("base", old_gaps), ("target", new_gaps))
         for path, code, fact in gaps if not path or path in affected
     ))
-    status = "incomplete" if any(
-        code in _PARTIAL for _, code, _ in old_gaps | new_gaps
-    ) else "available"
+    # Unknown relationships in either revision can hide affected dependents.
+    status = "incomplete" if old_gaps or new_gaps else "available"
     return Impact(
         status, tuple(sorted(changed)), tuple(fact_changes), tuple(sorted(affected)),
         tuple(sorted(callers)), tuple(sorted(tests)), tuple(sorted(policies)), unknown,
