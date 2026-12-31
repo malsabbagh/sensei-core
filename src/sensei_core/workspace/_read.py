@@ -19,12 +19,20 @@ _SECRET = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
     r"|\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"
     r"|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"
-    r"|(?i:\bbearer\s+[A-Za-z0-9._+/=-]{20,})",
+    r"|\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])"
+    r"|\bglpat-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"
+    r"|\bxox[abprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9-])"
+    r"|\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b"
+    r"|\beyJ[A-Za-z0-9_-]{6,}\.eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{8,}"
+    r"|(?i:\bbearer\s+[A-Za-z0-9._~+/=-]{8,})",
     re.ASCII,
 )
+_KEY_SEPARATORS = re.compile(r"[-_ ]")
 _SENSITIVE_KEYS = frozenset({
-    "api_key", "access_token", "refresh_token", "private_key", "client_secret",
-    "password", "authorization", "raw_prompt",
+    "apikey", "apitoken", "accesstoken", "authtoken", "bearertoken", "idtoken",
+    "refreshtoken", "sessiontoken", "token", "privatekey", "sshprivatekey",
+    "clientsecret", "secret", "credential", "credentials", "password", "passwd",
+    "passphrase", "authorization", "cookie", "setcookie", "rawprompt",
 })
 
 
@@ -102,7 +110,14 @@ def directory(parts, *, parent=None, missing="workspace_root_missing"):
 def _version(stat_result):
     return (
         stat_result.st_dev, stat_result.st_ino, stat_result.st_size,
-        stat_result.st_mtime_ns, stat_result.st_ctime_ns,
+        stat_result.st_mtime_ns, stat_result.st_ctime_ns, stat_result.st_mode, stat_result.st_nlink,
+    )
+
+
+def _read_error(error):
+    return Refusal(
+        "unsafe_workspace_path" if error.errno in (errno.ELOOP, errno.ENOTDIR)
+        else "workspace_read_failed"
     )
 
 
@@ -110,35 +125,46 @@ def read_file(parent, name, *, missing, limit=METADATA_LIMIT, size=None, presenc
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY
     try:
         registered = os.stat(name, dir_fd=parent, follow_symlinks=False)
-        require(stat.S_ISREG(registered.st_mode), "unsafe_workspace_path")
-        if presence:
-            return
+    except FileNotFoundError:
+        raise Refusal(missing, "missing_evidence") from None
+    except OSError as error:
+        raise _read_error(error) from None
+    except ValueError:
+        raise Refusal("unsafe_workspace_path") from None
+    require(stat.S_ISREG(registered.st_mode), "unsafe_workspace_path")
+    if presence:
+        return
+
+    try:
         fd = os.open(name, flags, dir_fd=parent)
-        with os.fdopen(fd, "rb") as stream:
-            info = os.fstat(stream.fileno())
+        try:
+            info = os.fstat(fd)
             require(stat.S_ISREG(info.st_mode), "unsafe_workspace_path")
+            current = os.stat(name, dir_fd=parent, follow_symlinks=False)
             require(
-                _version(info) == _version(registered), "evidence_changed_during_read", "incomplete"
+                _version(registered) == _version(info) == _version(current),
+                "evidence_changed_during_read",
+                "incomplete",
             )
             require(size is None or info.st_size == size, "artifact_size_mismatch")
             require(info.st_size <= limit, "read_limit_exceeded", "unsupported")
-            raw = stream.read(limit + 1)
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                raw = stream.read(limit + 1)
             require(len(raw) <= limit, "read_limit_exceeded", "unsupported")
             current = os.stat(name, dir_fd=parent, follow_symlinks=False)
             require(
                 len(raw) == info.st_size
-                and _version(info) == _version(os.fstat(stream.fileno())) == _version(current),
+                and _version(info) == _version(os.fstat(fd)) == _version(current),
                 "evidence_changed_during_read",
                 "incomplete",
             )
             return raw
+        finally:
+            os.close(fd)
     except FileNotFoundError:
-        raise Refusal(missing, "missing_evidence") from None
+        raise Refusal("evidence_changed_during_read", "incomplete") from None
     except OSError as error:
-        reason = "unsafe_workspace_path" if error.errno in (errno.ELOOP, errno.ENOTDIR) else (
-            "workspace_read_failed"
-        )
-        raise Refusal(reason) from None
+        raise _read_error(error) from None
     except Refusal:
         raise
     except ValueError:
@@ -188,12 +214,15 @@ def check_redaction(doc):
             check_text(value)
         elif type(value) is dict:
             for key, field in value.items():
+                require(type(key) is str, "invalid_workspace_json")
                 check_text(key)
                 require(
-                    key.casefold().replace("-", "_") not in _SENSITIVE_KEYS
+                    _KEY_SEPARATORS.sub("", key.casefold()) not in _SENSITIVE_KEYS
                     or field is None or field is False or field == "",
                     "secret_leak_detected",
                 )
                 pending.append((field, depth + 1))
         elif type(value) is list:
             pending.extend((field, depth + 1) for field in value)
+        else:
+            require(value is None or type(value) in (bool, int, float), "invalid_workspace_json")
