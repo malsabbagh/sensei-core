@@ -147,6 +147,32 @@ class RefreshTests(IndexFixture):
         self.assertIn("docs/adr-9.md", result.impact.changed_paths)
         self.assertEqual(len(result.impact.policy_ids), 2)
 
+    def test_impact_is_incomplete_when_either_revision_has_an_unresolved_call(self):
+        path = "pkg/service.py"
+        changed = {**SOURCES, path: (
+            b"def run():\n"
+            b"    def nested(): return 1\n"
+            b"    return nested.member()\n"
+        )}
+        target = self.revision("dynamic-call", changed)
+        forward = self.update(target, no_cache=True)
+        self.assertEqual(forward.impact.status, "incomplete")
+        self.assertEqual(forward.report["impact_status"], "incomplete")
+        call, = (fact for file in forward.graph.files if file.path == path
+                 for fact in file.facts if fact.kind == "call")
+        self.assertEqual(
+            [(gap.revision, gap.path, gap.code, gap.fact_id) for gap in forward.impact.unknown_edges],
+            [("target", path, "dynamic_reference", call.id)],
+        )
+
+        rollback = self.update(self.pin, base=target, no_cache=True)
+        self.assertEqual(rollback.impact.status, "incomplete")
+        self.assertFalse(rollback.graph.gaps)
+        self.assertEqual(
+            [(gap.revision, gap.code, gap.fact_id) for gap in rollback.impact.unknown_edges],
+            [("base", "dynamic_reference", call.id)],
+        )
+
     def test_cycles_and_consumer_scope(self):
         a, b = "pkg/alpha.py", "pkg/beta.py"
         fixture = {
@@ -167,6 +193,7 @@ class RefreshTests(IndexFixture):
         self.assert_cold_parity(reduced, target, grant=narrow)
         self.assertEqual(reduced.report["base_status"], "stored")
         self.assertEqual(reduced.impact.changed_paths, ())
+        self.assertEqual(reduced.impact.status, "incomplete")
         self.assertNotIn(a, repr(reduced.impact))
         self.assertEqual([file.path for file in reduced.graph.files], [b])
 

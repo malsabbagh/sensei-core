@@ -267,8 +267,13 @@ class EnrichmentTests(unittest.TestCase):
 
     def test_exception_releases_only_a_reservation_that_has_not_started(self):
         plan = self.plan()
-        for started in (False, True):
-            with self.subTest(started=started), PrivacySession() as task:
+        cases = (
+            (False, "released", "enrichment_dispatch_not_sent"),
+            (True, "in_flight", "enrichment_dispatch_unconfirmed"),
+            (False, "reserved", "enrichment_dispatch_unconfirmed"),
+        )
+        for started, expected_state, reason in cases:
+            with self.subTest(state=expected_state), PrivacySession() as task:
                 boundary = Boundary(task)
                 host = FakeHost()
                 memory = MemoryLedger()
@@ -280,13 +285,14 @@ class EnrichmentTests(unittest.TestCase):
                         self.assertTrue(options["host"].consume(options["grant"]))
                     raise RuntimeError("Synthetic host detail")
 
+                release_error = OSError("Synthetic ledger detail") if expected_state == "reserved" else None
                 with (
                     patch("sensei_core.knowledge.enrichment.submit", side_effect=fail),
-                    self.assertRaisesRegex(EnrichmentError, "^enrichment_dispatch_unconfirmed$"),
+                    patch.object(ledger, "release", wraps=ledger.release, side_effect=release_error),
+                    self.assertRaisesRegex(EnrichmentError, f"^{reason}$"),
                 ):
                     self.invoke(plan, boundary, host, ledger, **request)
-                self.assertEqual(memory.state.reservations[0].state,
-                                 "in_flight" if started else "released")
+                self.assertEqual(memory.state.reservations[0].state, expected_state)
                 self.assertEqual(ledger.inspect().in_flight, int(started))
                 self.assertFalse(host.sends)
 

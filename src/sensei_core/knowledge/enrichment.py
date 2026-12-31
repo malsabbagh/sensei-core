@@ -411,10 +411,12 @@ def invoke_enrichment(
     try:
         result = submit(boundary, route=config.route, packet=packet, grant=grant, host=budget_host)
     except Exception:  # noqa: BLE001 - Report a fixed reason for unexpected host errors.
-        # Atomic release only succeeds before begin_dispatch has committed.
+        reason = "enrichment_dispatch_unconfirmed"
+        # A successful atomic release proves that dispatch never began.
         with suppress(Exception):
             reservations.release(reservation)
-        raise EnrichmentError("enrichment_dispatch_unconfirmed") from None
+            reason = "enrichment_dispatch_not_sent"
+        raise EnrichmentError(reason) from None
     if result.state == "not_sent":
         try:
             reservations.release(reservation)
