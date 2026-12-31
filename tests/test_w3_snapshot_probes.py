@@ -20,7 +20,10 @@ _PROBES = Path(__file__).resolve().parents[1] / "evaluation" / "snapshots"
 class SnapshotProbeTests(unittest.TestCase):
     def test_isolated_installed_entry_loads_its_evaluator_from_outside_checkout(self):
         names = ("sensei-core", "code-sensei", "manager-sensei", "review-sensei", "qa-sensei")
-        builds = dict.fromkeys(names, {"revision": "a" * 40, "version": "1.0", "sha256": "b" * 64})
+        builds = {
+            name: {"revision": "a" * 40, "version": "1.0", "sha256": "b" * 64}
+            for name in names
+        }
         missing_pin = {name: build for name, build in builds.items() if name != "qa-sensei"}
         invalid_pin = {**builds, "qa-sensei": {**builds["qa-sensei"], "sha256": "invalid"}}
         with tempfile.TemporaryDirectory() as temporary:
