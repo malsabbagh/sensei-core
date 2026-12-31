@@ -170,7 +170,7 @@ class WorkspaceTests(unittest.TestCase):
         # Python audit hooks are permanent within an interpreter.
         result = subprocess.run(
             [sys.executable, "-B", str(Path(__file__).resolve()), "WorkspaceTests._check_terminal_replay"],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout)
 
