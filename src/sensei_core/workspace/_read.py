@@ -67,7 +67,10 @@ def local_path(value):
         "invalid_workspace_root",
     )
     # Resolve relative input without collapsing a symlink followed by '..'.
-    path = Path(value).absolute()
+    try:
+        path = Path(value).absolute()
+    except OSError:
+        raise Refusal("invalid_workspace_root") from None
     require(path.anchor == "/", "unsafe_workspace_path")
     if sys.platform == "darwin" and len(path.parts) > 2 and path.parts[1] in {
         "tmp", "var", "etc",

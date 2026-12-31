@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from sensei_core.cli import Parser
+from sensei_core.cli import Parser, main
 from sensei_core.workspace import (
     add_cli,
     add_doctor_args,
@@ -538,6 +538,21 @@ class WorkspaceTests(unittest.TestCase):
         self.assert_outcome(self.verify(), "invalid", "invalid_workspace_json", 8)
         target.write_bytes(b" " * (1_048_576 + 1))
         self.assert_outcome(self.verify(), "unsupported", "read_limit_exceeded", 4)
+
+    def test_relative_environment_root_refuses_unavailable_working_directory(self):
+        with patch.dict(os.environ, {"SENSEI_DIR": self.root.name}, clear=True):
+            with patch("os.getcwd", return_value=str(self.base)):
+                report = inspect_workspace()
+            self.assert_outcome(report, "verified", "workspace_manifest_verified", 0)
+            self.assertEqual(report["root_source"], "env")
+
+            with (
+                patch("os.getcwd", side_effect=FileNotFoundError("private-cwd-marker")),
+                contextlib.redirect_stdout(io.StringIO()) as out,
+            ):
+                self.assertEqual(main(["workspace", "inspect"]), 8)
+            self.assert_outcome(json.loads(out.getvalue()), "invalid", "invalid_workspace_root", 8)
+            self.assertNotIn("private-cwd-marker", out.getvalue())
 
     def test_cli_callbacks_and_root_config_precedence(self):
         parser = Parser()
