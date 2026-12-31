@@ -135,6 +135,12 @@ def _proofs(doc, paths, wheels):
                 doc["projection"] is not None and proof["projection"] == digest(doc["projection"]),
                 "qualification_projection_mismatch",
             )
+            observed = [row for row in doc["rows"] if row["product"] == product]
+            require(set(proof["rows"]) <= {digest(row) for row in observed}, "qualification_rows_mismatch")
+            require(
+                not {row["route"] for row in observed}.intersection(proof["unsupported_routes"]),
+                "qualification_unsupported_route_conflict",
+            )
         except EvidenceError as error:
             results[product] = {"status": str(error), "qualification": QUALIFICATION[product]}
         else:
@@ -215,11 +221,9 @@ def _failures(row):
     return failures
 
 
-def _row_report(row, proof, projection_status, corpus_matches):
+def _row_report(row, proof, projection_status):
     failures = _failures(row)
     improvements, regressions = _measured_comparison(row["standalone"], row["integrated"])
-    if not corpus_matches:
-        failures.append("pilot_pins_differ")
     if failures:
         status = "hold"
         reasons = failures
@@ -323,11 +327,6 @@ def evaluate(document, *, wheels=None, proofs=None):
     admitted, qualifications = _proofs(document, proof_paths, builds)
     projection_status = _projection(document["projection"])
     rows = {row_key(row): row for row in document["rows"]}
-    corpus = {}
-    for row in rows.values():
-        inputs = row["inputs"]
-        key = digest({k: inputs[k] for k in ("repositories", "candidate", "oracle", "task")})
-        corpus.setdefault(row["scenario"], set()).add(key)
     targets = sorted(map(target_key, document["targets"]))
     target_reports = []
     for target in targets:
@@ -340,9 +339,7 @@ def evaluate(document, *, wheels=None, proofs=None):
                     "reasons": ["observation_missing"], "improvements": [],
                 })
             else:
-                cells.append(_row_report(
-                    row, admitted.get(target[0]), projection_status, len(corpus[scenario]) == 1,
-                ))
+                cells.append(_row_report(row, admitted.get(target[0]), projection_status))
         target_reports.append(_target_report(target, cells, admitted.get(target[0])))
 
     gaps = []
@@ -366,7 +363,7 @@ def evaluate(document, *, wheels=None, proofs=None):
         and set(admitted) == set(PRODUCTS)
         and projection_status == "projection_verified"
         and bool(target_reports)
-        and all(t["status"] in ("verified_with_gain", "unsupported") for t in target_reports)
+        and all(t["status"] == "verified_with_gain" for t in target_reports)
         and all(gap["status"] == "unsupported" for gap in gaps)
     )
     return {
