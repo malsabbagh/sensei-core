@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -166,28 +167,28 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIs(report["dispatch_authority"], False)
 
     def test_terminal_replay_and_cache_miss_leave_inputs_identical(self):
+        # Python audit hooks are permanent within an interpreter.
+        result = subprocess.run(
+            [sys.executable, "-B", str(Path(__file__).resolve()), "WorkspaceTests._check_terminal_replay"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def _check_terminal_replay(self):
         before = inventory(self.base)
         armed = False
         violations = []
-        mutations = {
-            "os.chflags", "os.chmod", "os.chown", "os.link", "os.mkdir", "os.remove",
-            "os.removexattr", "os.rename", "os.rmdir", "os.setxattr", "os.symlink",
-            "os.truncate", "os.utime",
-        }
         write_flags = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 
         def audit(event, args):
             if not armed:
                 return
+            # The guarded reader needs no audited operations besides read-only opens.
             if event == "open":
                 path, _, flags = args
                 native = isinstance(path, (str, bytes, os.PathLike)) and "native.sqlite" in os.fsdecode(path)
                 if not native and not flags & write_flags:
                     return
-            elif event not in mutations and not event.startswith(
-                ("socket.", "subprocess.", "os.exec", "os.spawn", "sqlite3."),
-            ):
-                return
             violations.append(event)
             self.fail(f"Unexpected runtime activity: {event}")
 
@@ -208,6 +209,9 @@ class WorkspaceTests(unittest.TestCase):
             (os.replace, "os.rename", (target, moved)),
             (os.unlink, "os.remove", (target,)),
             (os.chmod, "os.chmod", (target, 0o400)),
+            (target.write_bytes, "open", (b"unexpected write",)),
+            (self.native.read_bytes, "open", ()),
+            (sys.audit, "sensei.test.unexpected_activity", ("sensei.test.unexpected_activity",)),
         ):
             with self.subTest(operation=operation.__name__):
                 with self.assertRaisesRegex(AssertionError, f"Unexpected runtime activity: {event}"):
@@ -571,3 +575,7 @@ class WorkspaceTests(unittest.TestCase):
         doctor = argparse.ArgumentParser()
         add_doctor_args(doctor)
         self.assertEqual(doctor.parse_args(["--sensei-dir", "ws"]).sensei_dir, "ws")
+
+
+if __name__ == "__main__":
+    unittest.main()
