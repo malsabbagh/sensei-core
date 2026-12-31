@@ -182,10 +182,11 @@ def assess(packet: dict, *, policy: dict | None = None, native_action: str = "co
     """Report a minimum treatment. No returned action permits sending a packet."""
     if type(packet) is not dict or not _action(native_action):
         raise PrivacyError("invalid privacy input")
-    actions = _MINIMUM
+    actions = _MINIMUM.copy()
     if policy is not None:
         validate_policy(policy)
-        actions = _MINIMUM | policy["overrides"]
+        for category, override in policy["overrides"].items():
+            actions[category] = max(_MINIMUM[category], override, key=_ACTIONS.index)
     found: set[str] = set()
     _inspect(packet, found, _Budget())
     action = max([native_action, *(actions[k] for k in found)], key=_ACTIONS.index)

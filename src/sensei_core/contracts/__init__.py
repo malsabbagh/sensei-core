@@ -53,6 +53,14 @@ def _result(status, reason):
     return {"status": status, "reason": reason}
 
 
+def _major_error(major):
+    if type(major) is not int or not 1 <= major <= 65_535:
+        return _result("invalid", "major")
+    if major != 1:
+        return _result("unsupported", "major")
+    return None
+
+
 def negotiate(major, *, required, optional=()):
     """Intersect a peer's explicit feature lists with this reader's capabilities."""
     feature_spec = _schema()["$defs"]["features"]
@@ -63,10 +71,8 @@ def negotiate(major, *, required, optional=()):
             return _result("invalid", "features")
     if set(required).intersection(optional):
         return _result("invalid", "features")
-    if type(major) is not int or not 1 <= major <= 65_535:
-        return _result("invalid", "major")
-    if major != 1:
-        return _result("unsupported", "major")
+    if error := _major_error(major):
+        return error
     if not SUPPORTED.issuperset(required):
         return _result("unsupported", "required_feature")
     return {
@@ -118,9 +124,10 @@ def validate(raw, *, require=()):
     if not isinstance(obj, dict) or not isinstance(obj.get("version"), dict):
         return _result("invalid", "version")
     major = obj["version"].get("major")
-    reader = negotiate(major, required=require)
-    if reader["status"] != "ok":
-        return reader
+    # Do not impose the v1 shape on a future major. Reader preferences
+    # cannot change the classification of a malformed v1 record.
+    if error := _major_error(major):
+        return error
     if not _matches(obj, _schema()):
         return _result("invalid", "shape")
 
@@ -140,12 +147,14 @@ def validate(raw, *, require=()):
         return agreement
     if "envelope.v1" not in features["required"]:
         return _result("unsupported", "missing_base_feature")
-    if not set(require).issubset(agreement["enabled"]):
-        return _result("unsupported", "missing_required_feature")
-
     identity = obj.pop("identity")
     if obj["content_digest"] != _digest(obj["payload"]) or identity != _digest(obj):
         return _result("invalid", "integrity")
+    reader = negotiate(major, required=require)
+    if reader["status"] != "ok":
+        return reader
+    if not set(require).issubset(agreement["enabled"]):
+        return _result("unsupported", "missing_required_feature")
     if obj["policy"]["decision"] == "deny" or obj["redaction"] == "blocked":
         return _result("policy_denied", "restricted")
     if obj["redaction"] != "passed" or obj["coverage"] != "complete" or not obj["payload"]["items"]:

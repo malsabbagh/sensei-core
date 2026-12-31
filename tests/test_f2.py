@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from importlib.resources import files
 from pathlib import Path
+from unittest.mock import patch
 
 from sensei_core.contracts import MAX_BYTES, negotiate, validate
 
@@ -156,6 +157,36 @@ class Contracts(unittest.TestCase):
         self.assertEqual(validate(encode(record))["status"], "ok")
         record["features"]["required"] = []
         self.assertEqual(validate(encode(record))["status"], "unsupported")
+
+    def test_reader_requires_an_enabled_optional_capability(self):
+        # Simulate a future reader without advertising preview support in Core.
+        self.assertEqual(validate(vector(), require=["preview.v2"])["status"], "unsupported")
+        with patch("sensei_core.contracts.SUPPORTED", frozenset({"envelope.v1", "preview.v2"})):
+            self.assertEqual(validate(vector(), require=["preview.v2"])["status"], "ok")
+            absent = json.loads(vector())
+            absent["features"]["optional"] = []
+            self.assertEqual(
+                validate(encode(absent), require=["preview.v2"]),
+                {"status": "unsupported", "reason": "missing_required_feature"},
+            )
+
+    def test_reader_preferences_do_not_hide_malformed_v1_records(self):
+        malformed = json.loads(vector())
+        del malformed["repository"]
+        unordered = json.loads(vector())
+        unordered["repository"]["trees"].reverse()
+        for raw, reason in (
+            (json.dumps(malformed), "shape"),
+            (encode(unordered), "ordering"),
+            (vector("tampered"), "integrity"),
+        ):
+            for require in ([], ["unknown.v2"], "bad"):
+                with self.subTest(reason=reason, require=require):
+                    self.assertEqual(
+                        validate(raw, require=require), {"status": "invalid", "reason": reason}
+                    )
+        self.assertEqual(validate(vector(), require="bad")["status"], "invalid")
+        self.assertEqual(validate('{"version":{"major":2}}')["status"], "unsupported")
 
     def test_untrusted_wire_data(self):
         exact = vector().ljust(MAX_BYTES, b" ")

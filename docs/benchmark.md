@@ -92,7 +92,11 @@ retain retrieval evidence for scoring. Every row must match decision and
 reason, cover all available mandatory groups, contain unique permitted IDs
 and match its independent projection key. Non-held rows also require complete
 coverage and a preview within the byte limit. An expected missing-peer hold
-can therefore pass with recall below one. Optional precision is descriptive.
+can therefore pass with recall below one. In the `missing` fixture the selector
+retrieves the one available group out of two required groups. Its recall is
+0.5 and its correct missing-peer hold passes. Omitting the available group
+fails. A hold on an allow case fails even at 1.0 recall because its decision
+is wrong. Optional precision is descriptive.
 
 The [JSON report schema](../src/sensei_core/benchmark/report.schema.json) uses
 the following per-case measures.

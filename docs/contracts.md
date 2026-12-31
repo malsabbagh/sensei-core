@@ -135,6 +135,12 @@ Negotiation accepts explicit lists or tuples. It enables the intersection with
 local capabilities, currently only `envelope.v1`. Unavailable optional features
 can be skipped without touching existing standalone flows. Repeated
 `--require` flags or the library's `require` list add reader requirements.
+A producer's optional feature satisfies a reader requirement only if both
+parties enable it. A missing or locally unsupported feature cannot satisfy it.
+The reader rejects invalid major numbers and reports an unknown major as
+unsupported before applying any v1 rules. For v1, it checks shape, ordering,
+producer features and integrity before applying reader requirements, then
+evaluates policy and evidence.
 Never drop a mandatory capability to retry. Never use a fallback to evade a
 policy block.
 

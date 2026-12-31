@@ -89,6 +89,26 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(assess({"text": "demo/.env"})["action"], "block")
         self.assertEqual(assess({"text": "check()"})["action"], "continue")
 
+    def test_category_floors_and_native_treatments_are_monotone(self):
+        order = ("continue", "pseudonymize", "mask", "block")
+        for row in cases():
+            if not row["markers"]:
+                continue
+            category, minimum = row["category"], row["expected"]
+            for override in order:
+                policy = {"version": "sensei.privacy/1", "overrides": {category: override}}
+                with self.subTest(category=category, override=override):
+                    if order.index(override) < order.index(minimum):
+                        with self.assertRaises(PrivacyError):
+                            assess(row["packet"], policy=policy)
+                        continue
+                    for native in order:
+                        result = assess(row["packet"], policy=policy, native_action=native)
+                        self.assertEqual(
+                            result["action"], max(minimum, override, native, key=order.index)
+                        )
+            self.assertEqual(assess(row["packet"])["action"], minimum)
+
     def test_closed_policy_and_no_sensitive_diagnostics(self):
         canary = "privateCanaryNeverEcho"
         policy = {"version": "sensei.privacy/1", "overrides": {}}

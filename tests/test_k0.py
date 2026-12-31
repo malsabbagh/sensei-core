@@ -1,9 +1,11 @@
 import json
+import math
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from copy import deepcopy
 from dataclasses import asdict, replace
 from importlib.resources import files
 from pathlib import Path
@@ -16,6 +18,9 @@ from sensei_core.benchmark.histories import _git, build_history
 class Benchmark(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.schema = json.loads(
+            files("sensei_core.benchmark").joinpath("report.schema.json").read_bytes()
+        )
         cls.requests = {}
 
         def capture(request):
@@ -70,13 +75,74 @@ class Benchmark(unittest.TestCase):
                 self.assertNotIn(forbidden, data)
         self.assertNotIn(".hidden", json.dumps(self.report))
 
+    def assert_report_shape(self, value, spec):
+        """Check the closed shapes and constraints used by this report, offline."""
+        if "$ref" in spec:
+            spec = self.schema["$defs"][spec["$ref"].removeprefix("#/$defs/")]
+        if "const" in spec:
+            self.assertIs(type(value), type(spec["const"]))
+            self.assertEqual(value, spec["const"])
+            return
+        if "enum" in spec:
+            self.assertIn(value, spec["enum"])
+            return
+        kinds = spec["type"]
+        if isinstance(kinds, str):
+            kinds = [kinds]
+        if value is None:
+            self.assertIn("null", kinds)
+            return
+        (kind,) = [name for name in kinds if name != "null"]
+        if kind == "object":
+            self.assertIs(type(value), dict)
+            self.assertFalse(spec["additionalProperties"])
+            self.assertEqual(set(value), set(spec["required"]))
+            for name, item in value.items():
+                self.assert_report_shape(item, spec["properties"][name])
+        elif kind == "array":
+            self.assertIs(type(value), list)
+            self.assertGreaterEqual(len(value), spec["minItems"])
+            for item in value:
+                self.assert_report_shape(item, spec["items"])
+        elif kind == "string":
+            self.assertIs(type(value), str)
+            self.assertRegex(value, spec["pattern"])
+        elif kind == "boolean":
+            self.assertIs(type(value), bool)
+        else:
+            self.assertIn(kind, ("integer", "number"))
+            self.assertIn(type(value), (int,) if kind == "integer" else (int, float))
+            self.assertTrue(math.isfinite(value))
+            self.assertGreaterEqual(value, spec["minimum"])
+            if "maximum" in spec:
+                self.assertLessEqual(value, spec["maximum"])
+
+    def test_reject_report_shape_regressions(self):
+        for section, field, value in (
+            (None, "decision", "unknown"),
+            (None, "mandatory_recall", 1.1),
+            (None, "optional_precision", -1),
+            ("work", "matched", True),
+            ("stage_bytes", "dispatch", 1),
+            ("observed", "extra", 0),
+        ):
+            with self.subTest(section=section, field=field):
+                report = deepcopy(self.report)
+                row = report["cases"][0]
+                target = row if section is None else row[section]
+                target[field] = value
+                with self.assertRaises(AssertionError):
+                    self.assert_report_shape(report, self.schema)
+        report = deepcopy(self.report)
+        del report["cases"][0]["observed"]["cpu_ns"]
+        with self.assertRaises(AssertionError):
+            self.assert_report_shape(report, self.schema)
+
     def test_schema_and_holds(self):
-        schema = json.loads(
-            files("sensei_core.benchmark").joinpath("report.schema.json").read_bytes()
-        )
-        self.assertEqual(set(self.report), set(schema["required"]))
-        for row in self.rows.values():
-            self.assertEqual(set(row), set(schema["$defs"]["case"]["required"]))
+        self.assert_report_shape(self.report, self.schema)
+        self.assertTrue(self.rows["missing"]["passed"])
+        self.assertEqual(self.rows["missing"]["work"]["matched"], 1)
+        self.assertEqual(self.rows["missing"]["work"]["obligations"], 2)
         self.assertEqual(self.rows["missing"]["reason"], "missing_peer")
         self.assertEqual(self.rows["missing"]["mandatory_recall"], 0.5)
         self.assertEqual(self.rows["missing"]["work"]["unavailable"], 1)
@@ -95,6 +161,20 @@ class Benchmark(unittest.TestCase):
             )
             self.assertEqual(row["decision"], decision)
         self.assertEqual(self.rows["north"]["reason"], "residual_gateway")
+
+    def test_holds_require_the_right_reason_and_all_available_evidence(self):
+        def hold(request):
+            answer = full_scope(request)
+            if answer.reason == "missing_peer":
+                return replace(answer, ids=())
+            return replace(answer, decision="hold", reason="missing_peer")
+
+        rows = {row["case"]: row for row in run(hold)["cases"]}
+        self.assertFalse(rows["missing"]["passed"])
+        self.assertEqual(rows["missing"]["mandatory_recall"], 0)
+        self.assertFalse(rows["expiry"]["passed"])
+        self.assertEqual(rows["expiry"]["mandatory_recall"], 1)
+        self.assertEqual(rows["expiry"]["false_holds"], 1)
 
     def test_external_selection_vectors_and_alternative(self):
         fixture = Path(__file__).resolve().parents[1] / "evaluation" / "fixtures" / "feed.json"
@@ -180,6 +260,7 @@ class Benchmark(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 1, proc.stderr)
             report = json.loads(proc.stdout)
+            self.assert_report_shape(report, self.schema)
             self.assertFalse(report["passed"])
             self.assertNotIn(b".hidden", proc.stdout)
             self.assertEqual({row["split"] for row in report["cases"]}, {"evaluation"})
