@@ -12,6 +12,7 @@ from contextlib import nullcontext, redirect_stdout
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
+from sys import getrecursionlimit
 from tempfile import TemporaryDirectory
 from threading import Event
 from unittest.mock import patch
@@ -330,6 +331,36 @@ class IndexTests(IndexFixture):
             self.assertEqual(self.call(inspect)["reason"], "cache_corrupt")
         self.assertEqual(path.read_bytes(), original)
         self.assertFalse(path.with_name(store._PENDING).exists())
+
+    def test_cyclic_cached_class_binding_reparses_with_cold_graph_parity(self):
+        repository = self.root / "scopes"
+        files = {
+            "pkg.py": (
+                b"class C:\n"
+                b"    class Nested:\n"
+                b"        def helper(self): return 1\n"
+                b"        def run(self): return self.helper()\n"
+                b"from pkg import C as Imported\n"
+                b"def dispatch(value): return Imported.Nested.run(value)\n"
+            ),
+        }
+        commit, tree = _create(repository, files)
+        cache = {}
+        options = {"commit": commit, "tree": tree, "paths": tuple(files), "syntax_cache": cache}
+        cold = build_graph(repository, **options)
+        self.assertFalse(cold.gaps)
+        with patch("sensei_core.knowledge._extract.collect", side_effect=AssertionError("valid syntax was reparsed")):
+            self.assertEqual(build_graph(repository, **options), cold)
+
+        cached, = cache.values()
+        class_binding, = cached["scopes"][0][-1]["C"]
+        cached["scopes"][class_binding[2]][-1]["C"] = [class_binding]
+        imported, = [row for row in cached["references"] if row[-1]]
+        imported[-1] = "pkg" + ".C" * (getrecursionlimit() + 32)
+
+        self.assertEqual(build_graph(repository, **options), cold)
+        with patch("sensei_core.knowledge._extract.collect", side_effect=AssertionError("repaired syntax was reparsed")):
+            self.assertEqual(build_graph(repository, **options), cold)
 
     def test_prune_preview_ages_and_recovers_cache_files_only(self):
         self.call()
