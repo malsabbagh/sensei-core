@@ -308,7 +308,7 @@ def _index(request, *, cache_parent, workspace_root, policy, no_cache, rebuild=F
     syntax = _Syntax({})
     try:
         root = store.cache_parent(cache_parent, workspace_root)
-        with store.partition(root, request.identity, write=True) as fd:
+        with store.partition(root, request.identity, write=True, run_root=workspace_root) as fd:
             records = {"snapshots": [], "syntax": {}}
             reason = "rebuild" if rebuild else "tree_miss"
             if not rebuild:
@@ -349,7 +349,7 @@ def inspect(
     request = _authorize(repository, commit, tree, grant, limits, module_roots, documents, policy)
     try:
         root = store.cache_parent(cache_parent, workspace_root)
-        with store.partition(root, request.identity) as fd:
+        with store.partition(root, request.identity, run_root=workspace_root) as fd:
             _, graph, size, published = _records(fd, request)
             if graph is None:
                 return {"status": "miss", "reason": "tree_miss", "bytes": size}
@@ -364,7 +364,7 @@ def prune(*, cache_parent=None, workspace_root=None, apply=False, remove_all=Fal
         root = store.cache_parent(cache_parent, workspace_root)
     except store.CacheMiss as exc:
         return {"status": str(exc), "entries": 0, "bytes": 0}
-    return store.prune(root, apply=apply, remove_all=remove_all)
+    return store.prune(root, apply=apply, remove_all=remove_all, run_root=workspace_root)
 
 
 def refresh(
