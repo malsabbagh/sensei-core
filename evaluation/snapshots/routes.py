@@ -201,8 +201,11 @@ def _code(core, directory):
 def _manager(core, directory):
     from manager_sensei import planner_provider as host
     from manager_sensei.core import sha
+    from manager_sensei.outbound_privacy import current_privacy, outbound_privacy
     from manager_sensei.planner_contracts import PlannerBudget, ResolvedStageRoute
     from manager_sensei.planner_transport import TransportResponse
+
+    from sensei_core.privacy import PrivacySession
 
     class Capabilities:
         def confirm(self, request):
@@ -226,9 +229,16 @@ def _manager(core, directory):
     budget = PlannerBudget(max_request_bytes=_BYTES, max_response_bytes=_BYTES)
     registered = host.route_request(route, budget, ())
     rates = host.Price(core.provider, _MODEL, "e" * 64, Decimal(10), Decimal(20), Decimal(2))
-    with host.provider_integration(
-        Capabilities(), policy_sha256="a" * 64, task_sha256="b" * 64,
-        authorize=lambda request: request.digest == registered.digest, prices=(rates,),
+    privacy = PrivacySession()
+    with (
+        outbound_privacy(
+            lambda: privacy, require_clean=privacy.require_clean, policy_sha256="a" * 64,
+            check_access=lambda endpoint, paths: endpoint == core.endpoint and not paths,
+        ),
+        host.provider_integration(
+            Capabilities(), policy_sha256="a" * 64, task_sha256="b" * 64,
+            authorize=lambda request: request.digest == registered.digest, prices=(rates,),
+        ),
     ):
         host_scope = host.current_provider()
         _check(host_scope is not None, "manager_scope_missing")
@@ -236,7 +246,11 @@ def _manager(core, directory):
         changed = replace(route, endpoint=core.endpoint + "/changed")
         _held(lambda: host_scope.confirm(host.route_request(changed, budget, ())),
               host.ProviderRefusal, "planner_provider_refused")
-        wire = b'{"prompt":"fixture"}'
+        task = current_privacy()
+        _check(task is not None, "manager_privacy_missing")
+        packet = task.project({"prompt": "fixture"}, destination=core.endpoint)
+        _check(not packet.changed, "manager_fixture_changed")
+        wire = json.dumps(packet.value, separators=(",", ":")).encode()
         route_sha = route.execution_sha256(budget)
         intent = host_scope.reserve(registered, "fixture-operation", route.stage, 1, wire, route_sha)
         with host.bind_intent(intent):

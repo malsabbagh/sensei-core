@@ -14,8 +14,9 @@ attempts. The fixtures contain no credential values.
 
 Each host's own opt-in boundary calls a small fixture adapter that resolves
 a route against Core L1. Code exercises its provider session and staged
-preflight. Manager builds its native capability request and checks a bound
-planner intent. QA resolves a stage inside its route boundary and rechecks
+preflight. Manager builds its native capability request, projects the fixture
+through its privacy session and checks the bound planner intent before leaving
+that session. QA resolves a stage inside its route boundary and rechecks
 the compatibility pin. Review packs its native primary request, then verifies
 the exact wire route and output limit before consuming a one-use grant.
 It constructs the built-in HTTP adapter without a custom opener. The fixture
