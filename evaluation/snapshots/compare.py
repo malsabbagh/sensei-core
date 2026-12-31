@@ -10,10 +10,12 @@ from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from sensei_core.artifacts import export_snapshot, verify_snapshot
 from sensei_core.artifacts.projection import envelope_for, project_graphs, verify_exchange
 from sensei_core.artifacts.wire import canonical, identity
+from sensei_core.knowledge import index as store
 from sensei_core.knowledge.index import Grant, index, prune
 
 READERS = {
@@ -49,7 +51,7 @@ def _git(root, *args):
     ).stdout.strip()
 
 
-def fixture(base):
+def fixture(base, *, single_repository=False):
     """All Git objects come from literal test data below. Never run fixture code."""
     sources = {
         "app": {
@@ -61,6 +63,8 @@ def fixture(base):
         },
         "peer": {"interface.py": "def send():\n    return 17\n"},
     }
+    if single_repository:
+        del sources["peer"]
     roots = {}
     pins = []
     paths = {}
@@ -119,8 +123,11 @@ def probes(record, grant, roots):
     yield "policy_change", raw, dict(grant, policy_digest="3" * 64), roots
     yield "scope_change", raw, dict(grant, scope_digest="4" * 64), roots
     yield "revoked_path", raw, dict(grant, paths={**grant["paths"], "app": ["client.py"]}), roots
-    yield "missing_peer", raw, grant, {"app": roots["app"]}
-    yield "exchanged_roots", raw, grant, {"app": roots["peer"], "peer": roots["app"]}
+    if "peer" in roots:
+        yield "missing_peer", raw, grant, {"app": roots["app"]}
+        yield "exchanged_roots", raw, grant, {"app": roots["peer"], "peer": roots["app"]}
+    else:
+        yield "missing_root", raw, grant, {}
     for label, change in (
         ("unsupported_format", {"schema": "sensei.knowledge/2"}),
         ("forged_approval", {"approved": True}),
@@ -174,10 +181,13 @@ def exercise(verify, record, grant, roots):
     }
 
 
-def run(repo_names):
+def run(repo_names, *, single_repository=False):
     with TemporaryDirectory() as wd:
         root = Path(wd).resolve()
-        record, grant, roots, graphs = fixture(root)
+        with patch.object(store, "_build", wraps=store._build) as extraction:
+            record, grant, roots, graphs = fixture(root, single_repository=single_repository)
+        if extraction.call_count != len(roots):
+            raise AssertionError("unexpected number of source graph builds")
         out = root / "handoff"
         out.mkdir(mode=0o700)
         path = export_snapshot(out, record, grant=grant, roots=roots)
@@ -220,6 +230,7 @@ def run(repo_names):
             raise AssertionError("reader side effect")
         return {
             "scope": "snapshot_reader_only",
+            "extractions": extraction.call_count,
             "warm_hits": len(graphs),
             "reparsed_on_warm_load": 0,
             "checked_after_cache_eviction": True,
@@ -235,7 +246,8 @@ def run(repo_names):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reader", action="append", choices=sorted(READERS))
+    parser.add_argument("--single-repository", action="store_true")
     options = parser.parse_args()
-    report = run(options.reader or sorted(READERS))
+    report = run(options.reader or sorted(READERS), single_repository=options.single_repository)
     print(json.dumps(report, indent=2, sort_keys=True))
     raise SystemExit(int(not report["passed"]))
