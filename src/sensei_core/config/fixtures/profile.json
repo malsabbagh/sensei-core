@@ -1,0 +1,9 @@
+{
+  "provider": "fixture",
+  "endpoint_ref": "local",
+  "credential_ref": "demo",
+  "read_roots": ["src", "tests"],
+  "allow_network": false,
+  "budget_units": 12,
+  "privacy": "strict"
+}

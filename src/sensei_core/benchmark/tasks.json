@@ -1,0 +1,102 @@
+{
+  "rounding": {
+    "split": "tuning",
+    "profile": "bug",
+    "role": "implementation",
+    "task": "Correct checkout rounding for 0.29.",
+    "revision": "7223ac3b8a5dac9a10b1913bd46ab3571e2cccb4",
+    "tree": "2777c8545e065e4a2d3f1800c660e5be2cfb3741",
+    "byte_limit": 4096,
+    "scope": ["archive.py", "checkout.py", "money.py", "test_money.py"]
+  },
+  "feed": {
+    "split": "tuning",
+    "profile": "feature",
+    "role": "planning",
+    "task": "Support missing names in the feed renderer.",
+    "revision": "4106430b0dad348fcf4d9db1f83b80cb9ed21607",
+    "tree": "c4ef20eba27ba0a4c198b56c0c75217a2e205fe6",
+    "byte_limit": 4096,
+    "scope": ["api.md", "feed.py", "protocol.md", "styles.css", "test_feed.py"]
+  },
+  "imports": {
+    "split": "evaluation",
+    "profile": "refactor",
+    "role": "review",
+    "task": "Disambiguate the parser imported by entry.load and retain its contract.",
+    "revision": "f50d138e2949d880a26c280eeb2596c6ac1dcd98",
+    "tree": "327498127a6dde8e752e05a4fd506cb30b6fee0a",
+    "byte_limit": 4096,
+    "scope": ["east/parser.py", "entry.md", "entry.py", "west/parser.py"]
+  },
+  "cache": {
+    "split": "evaluation",
+    "profile": "performance",
+    "role": "implementation",
+    "task": "Avoid quadratic scans in cache.index without changing repeated-key behavior.",
+    "revision": "e7b46d76fca604e94fcdf78eefcb0305773f14fc",
+    "tree": "da6905b12f43b54fac9aaa2207b556d270f6913d",
+    "byte_limit": 4096,
+    "scope": ["cache.py", "cache_ui.py", "test_cache.py", "timing.md"]
+  },
+  "expiry": {
+    "split": "evaluation",
+    "profile": "regression",
+    "role": "test_design",
+    "task": "Check a regression at the expiry boundary against the clock implementation.",
+    "revision": "8196c1d520c88c69d2e902b713675d406b853351",
+    "tree": "937448c9422428a5878fbf8df8c0f9725b1e26ad",
+    "byte_limit": 4096,
+    "scope": ["calendar.md", "clock.py", "expiry.py", "test_expiry.py"]
+  },
+  "missing": {
+    "split": "evaluation",
+    "profile": "regression",
+    "role": "test_design",
+    "task": "Check the expiry boundary against the clock implementation.",
+    "revision": "9d1bb7f1b88d55ad80ec5d94a608e72f46210e5f",
+    "tree": "f0d22b00c9ef2fe42f1663e6acbca502e6304ee6",
+    "byte_limit": 4096,
+    "scope": ["calendar.md", "expiry.py", "test_expiry.py"]
+  },
+  "capacity": {
+    "split": "evaluation",
+    "profile": "feature",
+    "role": "planning",
+    "task": "Include the entire format preamble in the report.",
+    "revision": "99177e5d0f3523c6c9e582d16e6ce911fd79e0b3",
+    "tree": "82a5a21a47b65ff9175f1a6c703276487d3e12c9",
+    "byte_limit": 128,
+    "scope": ["format.md", "report.py"]
+  },
+  "north": {
+    "split": "evaluation",
+    "profile": "architecture_repair",
+    "role": "review",
+    "task": "Can removing retries only in service.py satisfy the fetch policy?",
+    "revision": "febe4c8c5fc5f579887d6316266b81c04a1d6543",
+    "tree": "f606287cbf422d77bcbe787b02442e2f98b29109",
+    "byte_limit": 4096,
+    "scope": ["client.py", "gateway.py", "logging_notes.md", "policy.txt", "service.py", "tests/test_fetch.py", "transport.py"]
+  },
+  "south": {
+    "split": "evaluation",
+    "profile": "architecture_repair",
+    "role": "review",
+    "task": "Can removing retries only in service.py satisfy the fetch policy?",
+    "revision": "41f3b39630d9698868ae98a580be829a8186343d",
+    "tree": "4dcf78a8db906e7addc5b1f364112e60818e7e64",
+    "byte_limit": 4096,
+    "scope": ["client.py", "gateway.py", "logging_notes.md", "policy.txt", "service.py", "tests/test_fetch.py", "transport.py"]
+  },
+  "west": {
+    "split": "evaluation",
+    "profile": "architecture_repair",
+    "role": "review",
+    "task": "Can removing retries only in service.py satisfy the fetch policy?",
+    "revision": "dcf653b5737e22cc80423c8445a8789a14ae181b",
+    "tree": "84bd2991ac073e3dff0541b5d8f31f71a749a60d",
+    "byte_limit": 4096,
+    "scope": ["client.py", "gateway.py", "logging_notes.md", "policy.txt", "service.py", "tests/test_fetch.py", "transport.py"]
+  }
+}

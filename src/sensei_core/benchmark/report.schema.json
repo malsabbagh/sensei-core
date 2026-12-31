@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Sensei Core offline retrieval benchmark v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "corpus_digest", "passed", "cases"],
+  "properties": {
+    "version": {"const": 1},
+    "corpus_digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "passed": {"type": "boolean"},
+    "cases": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/case"}}
+  },
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "gitId": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "case", "split", "profile", "role", "revision", "tree", "scope_digest", "byte_limit",
+        "observed", "passed", "decision", "reason", "mandatory_recall", "optional_precision",
+        "false_holds", "forbidden_selections", "static_projection", "stage_bytes", "work"
+      ],
+      "properties": {
+        "case": {"enum": ["rounding", "feed", "imports", "cache", "expiry", "missing", "capacity", "north", "south", "west"]},
+        "split": {"enum": ["tuning", "evaluation"]},
+        "profile": {"enum": ["bug", "feature", "refactor", "performance", "regression", "architecture_repair"]},
+        "role": {"enum": ["planning", "implementation", "review", "test_design"]},
+        "revision": {"$ref": "#/$defs/gitId"},
+        "tree": {"$ref": "#/$defs/gitId"},
+        "scope_digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "byte_limit": {"$ref": "#/$defs/count"},
+        "observed": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["selector_ns", "cpu_ns", "runtime_attempts", "provider_cost", "tokens"],
+          "properties": {
+            "selector_ns": {"$ref": "#/$defs/count"},
+            "cpu_ns": {"$ref": "#/$defs/count"},
+            "runtime_attempts": {"type": "null"},
+            "provider_cost": {"type": "null"},
+            "tokens": {"type": "null"}
+          }
+        },
+        "passed": {"type": "boolean"},
+        "decision": {"enum": ["allow", "hold", "no_change", "invalid"]},
+        "reason": {"enum": [null, "missing_peer", "capacity", "residual_gateway", "compliant", "mismatch"]},
+        "mandatory_recall": {"type": "number", "minimum": 0, "maximum": 1},
+        "optional_precision": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+        "false_holds": {"type": "integer", "minimum": 0, "maximum": 1},
+        "forbidden_selections": {"$ref": "#/$defs/count"},
+        "static_projection": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["before", "after", "limit"],
+          "properties": {
+            "before": {"$ref": "#/$defs/count"},
+            "after": {"$ref": "#/$defs/count"},
+            "limit": {"$ref": "#/$defs/count"}
+          }
+        },
+        "stage_bytes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["inventory", "retrieved", "preview", "dispatch"],
+          "properties": {
+            "inventory": {"$ref": "#/$defs/count"},
+            "retrieved": {"$ref": "#/$defs/count"},
+            "preview": {"$ref": "#/$defs/count"},
+            "dispatch": {"const": 0}
+          }
+        },
+        "work": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["inventory_files", "selected_files", "obligations", "matched", "unavailable", "model_calls"],
+          "properties": {
+            "inventory_files": {"$ref": "#/$defs/count"},
+            "selected_files": {"$ref": "#/$defs/count"},
+            "obligations": {"$ref": "#/$defs/count"},
+            "matched": {"$ref": "#/$defs/count"},
+            "unavailable": {"$ref": "#/$defs/count"},
+            "model_calls": {"const": 0}
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "revision": "4106430b0dad348fcf4d9db1f83b80cb9ed21607",
+  "positive": ["feed.py", "protocol.md", "test_feed.py"],
+  "alternative": ["feed.py", "api.md", "test_feed.py"],
+  "incomplete": ["feed.py", "styles.css"],
+  "unauthorized": ["feed.py", "api.md", ".hidden/notes.txt"]
+}

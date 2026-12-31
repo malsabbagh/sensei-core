@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type":"object",
+  "additionalProperties":false,
+  "required":["version","action","categories"],
+  "properties": {
+    "version":{"const":"sensei.privacy-report/1"},
+    "action":{"enum":["continue","pseudonymize","mask","block"]},
+    "categories":{
+      "type":"array","uniqueItems":true,"maxItems":10,
+      "items":{"enum":["name","address","email","phone","identifier","access_token","private_key","structured_secret","proprietary","restricted_path"]}
+    }
+  },
+  "allOf": [
+    {
+      "if":{"properties":{"categories":{"minItems":1}}},
+      "then":{"properties":{"action":{"enum":["pseudonymize","mask","block"]}}}
+    },
+    {
+      "if":{"properties":{"categories":{"contains":{"enum":["address","identifier","access_token","structured_secret"]}}}},
+      "then":{"properties":{"action":{"enum":["mask","block"]}}}
+    },
+    {
+      "if":{"properties":{"categories":{"contains":{"enum":["private_key","proprietary","restricted_path"]}}}},
+      "then":{"properties":{"action":{"const":"block"}}}
+    }
+  ]
+}

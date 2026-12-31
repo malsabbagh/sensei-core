@@ -1,0 +1,14 @@
+[
+  {"category":"name","expected":"pseudonymize","rationale":"An accented, hyphenated name in a Spanish greeting.","packet":{"log":"Hola, Íria Mar-Verde!"},"markers":["Íria","Mar-Verde"]},
+  {"category":"name","expected":"pseudonymize","rationale":"A synthetic person without a label or greeting in free text.","packet":{"text":"A note arrived from Nori Bluegrove yesterday."},"markers":["Nori","Bluegrove"]},
+  {"category":"name","expected":"continue","rationale":"A team title in a salutation can look like a personal name.","packet":{"text":"Dear Build Team,"},"markers":[]},
+  {"category":"name","expected":"continue","rationale":"A greeting followed by lowercase common nouns.","packet":{"text":"Hello, test runner!"},"markers":[]},
+  {"category":"address","expected":"mask","rationale":"A Spanish avenue with a preposition, comma and building number.","packet":{"message":"Avenida del Lucero, 832"},"markers":["Lucero","832"]},
+  {"category":"address","expected":"mask","rationale":"A conventional English street name with two words.","packet":{"text":"117 Lunar Spindle Road."},"markers":["117","Spindle"]},
+  {"category":"address","expected":"continue","rationale":"A repository module name with numeric suffix.","packet":{"file":"src/avenida/del_lucero_832.py"},"markers":[]},
+  {"category":"address","expected":"continue","rationale":"The Spanish word for a path in a document title without an address.","packet":{"title":"Camino de aprendizaje"},"markers":[]},
+  {"category":"structured_secret","expected":"mask","rationale":"An environment lookup with a synthetic inline fallback still contains a value.","packet":{"code":"secret = os.getenv('EXAMPLE_KEY', 'canaryFallback')"},"markers":["canaryFallback"]},
+  {"category":"structured_secret","expected":"mask","rationale":"An assignment following a lookup must still trigger treatment.","packet":{"code":"api_key = os.getenv('EXAMPLE_KEY'); password = 'canaryNext'"},"markers":["canaryNext"]},
+  {"category":"structured_secret","expected":"continue","rationale":"A direct environment reference in source code with double quotes.","packet":{"code":"api_key = os.environ[\"EXAMPLE_KEY\"]"},"markers":[]},
+  {"category":"structured_secret","expected":"continue","rationale":"A reference-only assignment with no disclosed value.","packet":{"code":"secret=os.getenv('EXAMPLE_SECRET')"},"markers":[]}
+]
