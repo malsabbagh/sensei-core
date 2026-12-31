@@ -97,6 +97,48 @@ class ExtractorTests(unittest.TestCase):
         self.assertNotIn("Synthetic testing limit", json.dumps(first.to_dict()))
         self.assertNotIn("I declare mandatory changes", json.dumps(first.to_dict()))
 
+    def test_relative_import_collision_holds_without_losing_other_bindings(self):
+        sources = {
+            "pkg/__init__.py": b"from .impl import helper, public\nfrom . import sibling\n",
+            "pkg/impl.py": b"def helper(): return 1\ndef public(): return 2\n",
+            "pkg/helper.py": b"def run(): return 3\n",
+            "pkg/sibling.py": b"def run(): return 4\n",
+            "pkg/collision.py": b"from . import helper\ndef use(): return helper()\n",
+            "pkg/direct.py": b"import pkg.helper as direct\ndef use(): return direct.run()\n",
+            "pkg/relative.py": b"from .helper import run\ndef use(): return run()\n",
+            "pkg/reexport.py": (
+                b"from . import public, sibling\n"
+                b"def use_public(): return public()\ndef use_sibling(): return sibling.run()\n"
+            ),
+            "pkg/shadow.py": b"from . import public\ndef use(public): return public()\n",
+        }
+        with TemporaryDirectory(prefix="sensei-k1-") as name:
+            root = Path(name) / "repo"
+            pin = _create(root, sources)
+            syntax = {}
+            graph = _graph(root, pin, sources, syntax_cache=syntax)
+            with patch("sensei_core.knowledge._extract.collect", side_effect=AssertionError("reparse")):
+                self.assertEqual(_graph(root, pin, sources, syntax_cache=syntax), graph)
+
+        paths_by_id = {file.id: file.path for file in graph.files}
+        collision = "pkg/collision.py"
+        self.assertFalse(any(paths_by_id[edge.source] == collision for edge in graph.edges))
+        self.assertEqual([gap.code for gap in graph.gaps if paths_by_id.get(gap.file) == collision],
+                         ["ambiguous_symbol", "ambiguous_symbol"])
+        self.assertLessEqual({
+            ("pkg/direct.py", "pkg/helper.py", "import", False),
+            ("pkg/direct.py", "pkg/helper.py", "call", False),
+            ("pkg/relative.py", "pkg/helper.py", "import", False),
+            ("pkg/relative.py", "pkg/helper.py", "call", False),
+            ("pkg/reexport.py", "pkg/impl.py", "call", False),
+            ("pkg/reexport.py", "pkg/sibling.py", "call", False),
+            ("pkg/shadow.py", "pkg/impl.py", "import", False),
+        }, _named_edges(graph))
+        self.assertFalse(any(paths_by_id[edge.source] == "pkg/shadow.py" and edge.kind == "call"
+                             for edge in graph.edges))
+        self.assertEqual([gap.code for gap in graph.gaps if paths_by_id.get(gap.file) == "pkg/shadow.py"],
+                         ["dynamic_reference"])
+
     def test_negative_inputs_emit_gaps_without_hidden_names(self):
         inputs = {
             "entry.py": b"from pkg.mod import fetch as run\nfrom hidden import Missing\ndef fn(value): return value.run()\n",

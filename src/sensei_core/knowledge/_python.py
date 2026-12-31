@@ -102,6 +102,7 @@ _BRANCHES = (
     ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.TryStar, ast.Match, ast.With,
     ast.AsyncWith, ast.IfExp, ast.BoolOp,
 )
+_PACKAGE_FILES = {"__init__.py", "__init__.pyi"}
 
 
 class _Collector(ast.NodeVisitor):
@@ -289,12 +290,33 @@ class Resolver:
             return ""
         return ".".join(filter(None, (*package[:len(package) + 1 - level], raw[level:])))
 
+    def _relative_import_conflict(self, target):
+        owner, _, name = target.rpartition(".")
+        matches = self.modules.get(owner, ())
+        if len(matches) > 1:
+            return "ambiguous_import"
+        if not matches or (parsed := self.syntax.get(matches[0])) is None:
+            return ""
+        scope = parsed.root
+        bindings = scope.bindings.get(name, ())
+        is_package = matches[0].rsplit("/", 1)[-1] in _PACKAGE_FILES
+        # An explicit re-export of the same submodule is one target. A different
+        # binding or a wildcard leaves the owner of the imported name uncertain.
+        if scope.wildcard or len(bindings) > 1 or (
+            bindings and self._absolute(bindings[0].reference, owner, is_package) != target
+        ):
+            return "ambiguous_symbol"
+        return ""
+
     def _module_reference(self, raw, path, current, tail=(), depth=0):
         if depth >= 12:
             return None, None, "resolution_limit"
-        target = self._absolute(raw, current, path.rsplit("/", 1)[-1] in {"__init__.py", "__init__.pyi"})
+        target = self._absolute(raw, current, path.rsplit("/", 1)[-1] in _PACKAGE_FILES)
         if not target:
             return None, None, "missing_peer"
+        if raw.startswith(".") and self.modules.get(target):
+            if conflict := self._relative_import_conflict(target):
+                return None, None, conflict
         parts = (*target.split("."), *tail)
         for index in range(len(parts), 0, -1):
             module = ".".join(parts[:index])
