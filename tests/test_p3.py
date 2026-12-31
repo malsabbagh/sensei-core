@@ -103,6 +103,19 @@ class BoundaryTests(unittest.TestCase):
             self.assertNotIn(marker, evidence)
         self.assertNotIn("SENSEI", json.dumps(sent.receipt.to_dict()))
 
+    def test_decoded_response_projection_preserves_input_and_seals_a_snapshot(self):
+        response = {"rows": [{"email": "fixture@example.org", "label": "before"}]}
+        with PrivacySession() as task:
+            boundary = Boundary(task)
+            received = boundary.receive(response, route="example", attempt=1, capacity=4096)
+            self.assertEqual(response, {"rows": [{"email": "fixture@example.org", "label": "before"}]})
+            response["rows"][0].update(email="changed@example.org", label="after")
+            observed = []
+            dispatch(boundary, received, observed.append, "response")
+            self.assertEqual(observed, [received.body])
+            self.assertEqual(json.loads(observed[0])["rows"][0]["label"], "before")
+            self.assertNotIn(b"example.org", observed[0])
+
     def test_native_only_receives_manifest_and_screened_response(self):
         calls = []
 

@@ -78,8 +78,12 @@ class ProjectionTests(unittest.TestCase):
                 task.require_clean(
                     packet, policy={"version": "sensei.privacy/1", "overrides": {"email": "block"}}
                 )
-        with self.assertRaises(PrivacyError):
+        with self.assertRaisesRegex(PrivacyError, "^session_unavailable$"):
             task.require_clean(packet)
+        with self.assertRaisesRegex(PrivacyError, "^session_unavailable$"), task:
+            self.fail("closed sessions cannot reopen")
+        with PrivacySession() as replacement, self.assertRaisesRegex(PrivacyError, "^clean_value_required$"):
+            replacement.require_clean(packet)
 
     def test_baseline_and_challenge(self):
         for suite in ("baseline", "challenge"):
@@ -230,6 +234,37 @@ class ProjectionTests(unittest.TestCase):
             policy["overrides"].clear()
             with self.assertRaisesRegex(PrivacyError, "^policy_block$"):
                 session.sanitize("private@example.org")
+
+    def test_opaque_field_retains_nested_block_and_emits_no_partial_aliases(self):
+        original = {
+            "body": "first@example.org",
+            "password": ["nested@example.org", {"artifact": "INTERNAL-OPS-0123"}],
+        }
+        with PrivacySession() as session:
+            report = session.scan(original)
+            self.assertEqual(report["action"], "block")
+            self.assertEqual(report["categories"], ["email", "proprietary", "structured_secret"])
+            with self.assertRaisesRegex(PrivacyError, "^policy_block$"):
+                session.sanitize(original)
+            self.assertEqual(session._aliases, {})
+            self.assertEqual(original["password"][1]["artifact"], "INTERNAL-OPS-0123")
+
+    def test_code_reference_exemption_and_overlapping_findings_are_independent(self):
+        reference = "password = os.getenv('DEMO_PASSWORD')"
+        with PrivacySession() as session:
+            self.assertEqual(session.sanitize({"code": reference}), {"code": reference})
+            self.assertEqual(session.sanitize({"snippet": reference}), {"snippet": "[SENSEI-MASK]"})
+            self.assertEqual(session.sanitize({"code": [reference]}), {"code": ["[SENSEI-MASK]"]})
+
+            assignment = "password = 'fixture@example.org'"
+            self.assertEqual(session.scan(assignment)["categories"], ["email", "structured_secret"])
+            self.assertEqual(session.sanitize(assignment), "[SENSEI-MASK]")
+            overlap = assignment + " .env"
+            report = session.scan(overlap)
+            self.assertEqual(report["categories"], ["email", "restricted_path", "structured_secret"])
+            self.assertEqual(report["action"], "block")
+            with self.assertRaisesRegex(PrivacyError, "^policy_block$"):
+                session.sanitize(overlap)
 
     def test_local_recognizer_failure_is_atomic(self):
         fail = True

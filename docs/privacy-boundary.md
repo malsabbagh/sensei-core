@@ -65,7 +65,9 @@ changed attempt, or changed policy invalidates the binding before any sink call.
   and creates no filesystem view.
 - Set `response_capacity` to have dispatch return a separately screened
   response. The host sink returns a decoded JSON value or UTF-8 JSON bytes.
-  Alternatively, call `receive` on a collected response before reuse. Apply
+  Alternatively, call `receive` on a collected response before reuse. It
+  projects nested containers into a fresh value and returns a sealed UTF-8
+  snapshot. The decoded response remains available to its owner. Apply
   the appropriate channel to subsequent repairs, retries, embeddings,
   enrichment, tool results, logs, annotations, caches and handoffs.
   Receivers call `receive` with their own policy. Previously projected

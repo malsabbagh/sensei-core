@@ -43,8 +43,11 @@ command arguments exit 2. A projection that fails emits an empty stdout.
 ## Session behavior
 
 - Sensitive text spans and keys are projected. Opaque structured secrets
-  and free-text secret assignments are masked as a whole. A stronger block
-  inside a masked field still refuses the entire value.
+  and free-text secret assignments are masked as a whole. The report retains
+  every detected category, and a stronger block inside such a field refuses
+  the entire value. The environment reference exception applies to a single
+  whole assignment in a string under the exact `code` key. Other fields and
+  nested values receive the ordinary scan.
 - Aliases preserve equality for recognized values within the session.
   Names and emails use NFC normalization and case folding. Phone aliases
   use the recognized digits. Recognized split email fields share the
@@ -52,9 +55,10 @@ command arguments exit 2. A projection that fails emits an empty stdout.
   must treat projected fields as display values and never use them as
   endpoints, paths, credentials or lookup keys.
 - Sessions keep at most 4,096 aliases and 65,536 canonical characters in
-  process memory. Exit clears the mapping and disables reuse. Start a new
-  session for each task. Sessions are bound to their entering process and
-  thread. Core exposes no mapping export or restoration API. A product
+  process memory. Recheck issued aliases before leaving that session.
+  Exit clears the mapping and permanently closes the session. A different
+  session treats the previous task's aliases as reserved input. Sessions
+  are bound to their entering process and thread. Core exposes no mapping export or restoration API. A product
   that restores its own local values must validate the target and apply its
   native policy before any independent release.
 - Input resembling a generated label is masked. A key collision refuses
