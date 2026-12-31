@@ -1,5 +1,7 @@
 """Regression checks for isolated W3 probe entry points and privacy evidence."""
 
+import contextlib
+import io
 import json
 import os
 import runpy
@@ -8,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from sensei_core.privacy import PrivacyError, PrivacySession
 
@@ -39,3 +42,42 @@ class SnapshotProbeTests(unittest.TestCase):
             self.assertFalse(verifier.changed_verified)
             verifier(session.sanitize({"body": probe["_DIRTY"]}))
             self.assertTrue(verifier.changed_verified)
+
+    def test_malformed_verifier_result_refuses_an_issued_projection(self):
+        probe = runpy.run_path(str(_PROBES / "check_privacy.py"))
+        with PrivacySession() as session:
+            packet = session.sanitize({"body": probe["_DIRTY"]})
+            for unexpected in (False, True, {"status": "verified"}):
+                with self.subTest(unexpected=unexpected):
+                    verifier = probe["Evidence"](lambda _, result=unexpected: result)
+                    with self.assertRaisesRegex(
+                        probe["ContractError"], "^privacy_verifier_invalid_result$"
+                    ):
+                        verifier(packet)
+                    self.assertTrue(verifier.changed_seen)
+                    self.assertFalse(verifier.changed_verified)
+
+    def test_only_an_allowed_verified_projection_passes_the_probe(self):
+        probe = runpy.run_path(str(_PROBES / "check_privacy.py"))
+        main = probe["main"]
+        for changed, verify_alias, expected_status, expected_code in (
+            ("allowed", True, "passed", 0),
+            ("allowed", False, "failed", 1),
+            ("held", True, "projection_held", 1),
+            ("unexpected", True, "failed", 1),
+        ):
+            with self.subTest(changed=changed, verify_alias=verify_alias):
+                def check(_module, session, verify, aliases, status=changed, run_verifier=verify_alias):
+                    if run_verifier:
+                        with session as active:
+                            verify(active.sanitize({"body": probe["_DIRTY"]}))
+                    return "held", status, "held", dict.fromkeys(aliases, "held")
+
+                products = {name: ("sys", check) for name in probe["_PRODUCTS"]}
+                with (
+                    patch.dict(main.__globals__, {"_PRODUCTS": products}),
+                    patch.object(sys, "addaudithook"),
+                    contextlib.redirect_stdout(io.StringIO()) as result,
+                ):
+                    self.assertEqual(main(), expected_code)
+                self.assertEqual(json.loads(result.getvalue())["status"], expected_status)

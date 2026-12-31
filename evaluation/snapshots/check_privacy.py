@@ -29,9 +29,9 @@ class Evidence:
         projected = _TEXT in serialized and _CANARY not in serialized and "[SENSEI-" in serialized
         self.changed_seen |= projected
         result = self.verify(packet, **options)
+        _must(result is None, "privacy_verifier_invalid_result")
         # The active Core verifier rejects aliases that it did not issue.
-        self.changed_verified |= projected and result is None
-        return result
+        self.changed_verified |= projected
 
 
 def _must(condition, reason):
@@ -213,7 +213,8 @@ def _evaluate(name, check, privacy, aliases):
         session = privacy.PrivacySession()
         verifier = Evidence(session.require_clean)
         raw, changed, revoked, foreign = check(module, session, verifier, aliases)
-        _must(changed != "allowed" or verifier.changed_verified, "projected_alias_unverified")
+        _must(changed in ("allowed", "held"), "invalid_projection_status")
+        _must(changed == "held" or verifier.changed_verified, "projected_alias_unverified")
         _must(raw == revoked == "held", "boundary_allowed_unsafe_input")
         _must(set(foreign.values()) == {"held"}, "boundary_allowed_unissued_alias")
         return {
