@@ -26,3 +26,14 @@ wire guards, QA's projection and shared artifact screening, and Review's
 model envelope checks. It provides evidence for those callbacks with the
 included synthetic inputs. Transport execution, deployment and broader
 recognizer coverage require separate qualification.
+
+Run `python -I -B /absolute/path/to/evaluation/snapshots/privacy_score.py`
+in the same environment for a separate comparison of the P1 classifier,
+the P2 projection and seven installed native modules. The corpus includes
+17 sensitive cases and six negative controls in the baseline, with six
+more sensitive and six negative controls in the challenge. A miss means a
+synthetic marker survived the particular module transformation, or that the
+classifier did not flag the case. A false positive means the negative was
+changed or flagged. Withholding a packet on policy block counts as detection.
+These are per-module observations. The complete host also has independent
+checks, permissions and dispatch decisions. An adapter error is unverified.

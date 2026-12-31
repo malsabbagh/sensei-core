@@ -104,6 +104,7 @@ def run(builds, wheels):
         "evidence": "installed_offline",
     }
     checks["privacy"] = probe("check_privacy.py")
+    checks["privacy_corpus"] = probe("privacy_score.py")
     checks["static_retry"] = probe("retry_pilot.py")
     checks["observed_retry"] = probe("qa_pilot.py")
     matrix = evaluate(doc, wheels=wheels)
