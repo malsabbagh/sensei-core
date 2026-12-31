@@ -6,8 +6,9 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from evaluation.snapshots.compare import exercise
 from sensei_core.artifacts import SnapshotError, create_snapshot, export_snapshot, verify_snapshot
 from sensei_core.artifacts.wire import canonical, identity
 from sensei_core.benchmark.histories import _git, build_history
@@ -63,6 +64,24 @@ class SnapshotTest(unittest.TestCase):
             export_snapshot(out, self.artifact, grant=self.consumer, roots=self.roots), target
         )
         self.assertEqual(list(out.iterdir()), [target])
+
+    def test_reader_comparison_requires_probe_specific_refusals(self):
+        inputs = (self.artifact, self.consumer, self.roots)
+        genuine = exercise(verify_snapshot, *inputs)
+        self.assertTrue(genuine["passed"])
+        self.assertEqual(genuine["results"]["missing_root"], "denied")
+
+        invalid_refusals = dict.fromkeys(genuine["results"], "invalid")
+        invalid_refusals["allowed"] = "verified"
+        for case, statuses in (
+            ("all_negative_probes", invalid_refusals),
+            ("scope_change", genuine["results"] | {"scope_change": "invalid"}),
+        ):
+            with self.subTest(case=case):
+                reader = Mock(side_effect=[{"status": status} for status in statuses.values()])
+                result = exercise(reader, *inputs)
+                self.assertEqual(result["results"], statuses)
+                self.assertFalse(result["passed"])
 
     def test_each_consumer_needs_a_current_grant(self):
         for changes, status in [

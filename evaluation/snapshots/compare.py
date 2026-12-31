@@ -25,6 +25,26 @@ READERS = {
     "qa-sensei": "qasensei_v2",
 }
 
+# Readers use independent validation and can classify the same failed check differently.
+# Accept only the refusal categories supported for each probe.
+_PROBE_STATUSES = {
+    "allowed": {"verified"},
+    "tamper": {"invalid"},
+    "wrong_producer": {"denied", "incompatible"},
+    "policy_change": {"denied", "stale"},
+    "scope_change": {"denied"},
+    "revoked_path": {"denied"},
+    "missing_peer": {"denied", "incomplete", "invalid"},
+    "missing_root": {"denied", "incomplete", "invalid"},
+    "exchanged_roots": {"stale", "incomplete"},
+    "unsupported_format": {"incompatible"},
+    "forged_approval": {"invalid", "incompatible"},
+    "coverage_gap": {"incomplete"},
+    "forged_source": {"stale", "invalid"},
+    "swapped_tree": {"stale"},
+    "stale_commit": {"stale", "incomplete"},
+}
+
 
 def _git(root, *args):
     env = {
@@ -177,7 +197,7 @@ def exercise(verify, record, grant, roots):
         statuses[name] = status
     return {
         "results": statuses,
-        "passed": all((k == "allowed") == (v == "verified") for k, v in statuses.items()),
+        "passed": all(status in _PROBE_STATUSES[name] for name, status in statuses.items()),
     }
 
 
