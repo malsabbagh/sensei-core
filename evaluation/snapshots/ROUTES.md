@@ -16,8 +16,10 @@ Each host's own opt-in boundary calls a small fixture adapter that resolves
 a route against Core L1. Code exercises its provider session and staged
 preflight. Manager builds its native capability request and checks a bound
 planner intent. QA resolves a stage inside its route boundary and rechecks
-the compatibility pin. Review checks its native policy and a one-use
-dispatch grant against exact wire identity. Core also refuses a changed
+the compatibility pin. Review packs its native primary request, then verifies
+the exact wire route and output limit before consuming a one-use grant.
+Both endpoint drift and an encoder whose output limit changed leave the
+journal unclaimed. Core also refuses a changed
 destination for each native policy. The provider profiles and endpoints are
 synthetic. This is evidence of local admission and receipt compatibility.
 Live dispatch, model equivalence, account policy and provider qualification

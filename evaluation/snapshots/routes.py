@@ -264,13 +264,15 @@ def _manager(core, directory):
 def _review(core, directory):
     from review_sensei.errors import ReviewInputError
     from review_sensei.llm_routing import NativeTransportPolicy, TransportRequest
+    from review_sensei.models import ProviderRequest
     from review_sensei.provider_usage import (
         ProviderUsageObservation,
         normalize_usage,
         reconcile_dispatch_usage,
         usage_receipt,
     )
-    from review_sensei.request_packing import EncodedRequest
+    from review_sensei.providers.ollama import OllamaProvider
+    from review_sensei.request_packing import pack_primary, primary_intent_digest
     from review_sensei.transport_intent import AdaptedDispatch, DispatchGrant, DispatchJournal
 
     class Adapter:
@@ -279,11 +281,17 @@ def _review(core, directory):
 
         def is_compatible(self, request):
             endpoint = self.endpoint if request.endpoint_profile == "fixture-profile" else ""
-            core.resolve(request.provider, request.model, request.transport, endpoint, schemas=False)
+            core.resolve(
+                request.provider, request.model, request.transport, endpoint, schemas=False,
+                limits=dict(request.options),
+            )
             return True
 
-    request = TransportRequest(core.provider, _MODEL, "api", "fixture-profile", "operator",
-                               required=("complete-text",))
+    native_request = ProviderRequest("Fixture review.", max_response_bytes=_BYTES, max_output_tokens=128)
+    request = TransportRequest(
+        core.provider, _MODEL, "api", "fixture-profile", "operator",
+        options=(("max_output_tokens", native_request.max_output_tokens),), required=("complete-text",),
+    )
     native_policy = NativeTransportPolicy(request, core.endpoint, frozenset({"complete-text"}))
     adapter = Adapter(core.endpoint)
     route_pin = native_policy.resolve(request, adapter=adapter)
@@ -296,17 +304,29 @@ def _review(core, directory):
     request_id = "2" * 64
     journal = DispatchJournal.create(directory / "review.sqlite", task=task, max_calls=1,
                                      max_input_bytes=_BYTES, max_output_bytes=_BYTES)
-    wire = EncodedRequest(core.provider, _MODEL, core.endpoint, b'{"prompt":"fixture"}')
-    packet_digest = _digest(wire.body)
+    def refuse_transport(*args, **kwargs):
+        raise ProofError("review_fixture_dispatch_attempted")
+
+    provider = OllamaProvider(model=_MODEL, base_url=core.endpoint, opener=refuse_transport)
+    plan = pack_primary(provider, native_request, require_wire=True)
+    wire = plan.wire
+    _check(wire is not None, "review_wire_unavailable")
+    packet_digest = primary_intent_digest(provider, native_request, plan)
     grant = DispatchGrant(journal.identity, task, _STAGE, request_id, 1, route_pin, packet_digest, _BYTES)
     adapted = AdaptedDispatch(native_policy, request, grant, journal, lambda current: current == grant,
                               adapter=adapter)
 
-    def claim(selected):
-        adapted.claim(selected, packet_digest=packet_digest, response_bytes=_BYTES, stage=_STAGE)
+    def claim(selected, *, effective_request=native_request):
+        adapted.claim(
+            selected, provider=provider, native_request=effective_request,
+            packet_digest=packet_digest, response_bytes=_BYTES, stage=_STAGE,
+        )
 
     _held(lambda: claim(replace(wire, endpoint=wire.endpoint + "/changed")), ReviewInputError,
           "transport_grant_changed", attribute="diagnostic")
+    changed_request = replace(native_request, max_output_tokens=64)
+    _held(lambda: claim(wire, effective_request=changed_request), ReviewInputError,
+          "transport_route_denied", attribute="diagnostic")
     _check(journal.observe(grant) == ("unclaimed", None), "review_drift_claimed_intent")
     claim(wire)
     tokens = normalize_usage(prompt=100, output=50, total=150, cached=20, reasoning=10,
