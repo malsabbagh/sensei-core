@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from sensei_core.privacy import PrivacyError, PrivacySession
 
@@ -78,6 +78,60 @@ for event in effects:
         self.assertEqual(outcome.stderr, b"")
         self.assertEqual(json.loads(outcome.stdout)["reason"], "core_backend_unavailable")
 
+    def test_privacy_probe_dispatches_the_four_registered_product_checks(self):
+        probe = runpy.run_path(str(_PROBES / "check_privacy.py"))
+        main = probe["main"]
+        expected = {
+            "code": ("code_sensei.outbound_privacy", probe["_code"]),
+            "manager": ("manager_sensei.outbound_privacy", probe["_manager"]),
+            "qa": ("qasensei_v2.outbound_privacy", probe["_qa"]),
+            "review": ("review_sensei.outbound_privacy", probe["_review"]),
+        }
+        self.assertEqual(probe["_PRODUCTS"], expected)
+
+        def record(name, check, _privacy, _aliases):
+            return {"status": "passed", "module": name, "check": check.__name__}
+
+        with (
+            patch.dict(main.__globals__, {"_evaluate": record}),
+            patch.object(sys, "addaudithook"),
+            contextlib.redirect_stdout(io.StringIO()) as result,
+        ):
+            self.assertEqual(main(), 0)
+        report = json.loads(result.getvalue())
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(report["products"], {
+            product: {"status": "passed", "module": name, "check": check.__name__}
+            for product, (name, check) in expected.items()
+        })
+
+    def test_privacy_probe_refuses_incomplete_or_replaced_product_registrations(self):
+        probe = runpy.run_path(str(_PROBES / "check_privacy.py"))
+        main = probe["main"]
+        products = probe["_PRODUCTS"]
+        missing = {name: value for name, value in products.items() if name != "qa"}
+        for label, invalid in (
+            ("empty", {}),
+            ("missing", missing),
+            ("unknown", {**missing, "other": products["qa"]}),
+            ("extra", {**products, "other": products["qa"]}),
+            ("wrong_module", {**products, "qa": ("sys", probe["_qa"])}),
+            ("wrong_check", {**products, "qa": ("qasensei_v2.outbound_privacy", probe["_code"])}),
+        ):
+            evaluate = Mock(return_value={"status": "passed"})
+            with (
+                self.subTest(case=label),
+                patch.dict(main.__globals__, {"_PRODUCTS": invalid, "_evaluate": evaluate}),
+                patch.object(sys, "addaudithook"),
+                contextlib.redirect_stdout(io.StringIO()) as result,
+            ):
+                self.assertEqual(main(), 1)
+                evaluate.assert_not_called()
+                self.assertEqual(json.loads(result.getvalue()), {
+                    "version": 1, "products": {}, "status": "failed",
+                    "reason": "invalid_product_registrations",
+                })
+
     def test_forged_marker_does_not_count_as_verified_projection(self):
         probe = runpy.run_path(str(_PROBES / "check_privacy.py"))
         with PrivacySession() as session:
@@ -122,6 +176,7 @@ for event in effects:
     def test_only_an_allowed_verified_projection_passes_the_probe(self):
         probe = runpy.run_path(str(_PROBES / "check_privacy.py"))
         main = probe["main"]
+        evaluate = probe["_evaluate"]
         for changed, verification, expected_status, expected_code in (
             ("allowed", "exact", "passed", 0),
             ("allowed", "absent", "failed", 1),
@@ -150,9 +205,11 @@ for event in effects:
                     status = changed if changed == "unexpected" else observed
                     return "held", status, "held", dict.fromkeys(aliases, "held")
 
-                products = {name: ("sys", check) for name in probe["_PRODUCTS"]}
+                def evaluate_fixture(_name, _check, privacy, aliases):
+                    return evaluate("sys", check, privacy, aliases)
+
                 with (
-                    patch.dict(main.__globals__, {"_PRODUCTS": products}),
+                    patch.dict(main.__globals__, {"_evaluate": evaluate_fixture}),
                     patch.object(sys, "addaudithook"),
                     contextlib.redirect_stdout(io.StringIO()) as result,
                 ):
