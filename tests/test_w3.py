@@ -14,7 +14,7 @@ from pathlib import Path
 from evaluation.integration import evaluate, read_document
 from evaluation.integration.__main__ import main
 from evaluation.integration.contract import (
-    PROOF_SCHEMA, QUALIFICATION, EvidenceError, canonical, digest,
+    DISTRIBUTIONS, PLATFORMS, PRODUCTS, PROOF_SCHEMA, QUALIFICATION, EvidenceError, canonical, digest,
 )
 from evaluation.integration.fixture import observe_attempts, run_fixture
 
@@ -51,7 +51,7 @@ class MatrixTests(unittest.TestCase):
         }
         return path
 
-    def proof(self, product, *, rows, evidence="installed_offline"):
+    def proof(self, product, *, rows, evidence="installed_offline", unsupported_routes=()):
         proof = self.base / f"{product}.json"
         data = {
             "schema": PROOF_SCHEMA, "product": product, "qualification": QUALIFICATION[product],
@@ -60,7 +60,7 @@ class MatrixTests(unittest.TestCase):
             "projection": digest(self.doc["projection"]), "evidence": evidence,
             "checks": {"outside_checkout": True, "standalone_without_core": True,
                        "explicit_opt_in": True},
-            "rows": sorted(digest(row) for row in rows), "unsupported_routes": [],
+            "rows": sorted(digest(row) for row in rows), "unsupported_routes": sorted(unsupported_routes),
         }
         proof.write_bytes(canonical(data))
         self.doc["qualifications"][product] = file_digest(proof)
@@ -186,16 +186,98 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(report["targets"][0]["cells"][0]["reasons"], ["projection_fixture_only"])
         self.assertEqual(report["decision"], "hold")
 
-    def test_policy_comparison_and_pilot_pin_mismatch(self):
-        self.doc["rows"][0]["standalone"]["input_digest"] = "f" * 64
-        with self.assertRaisesRegex(EvidenceError, "comparison_inputs_differ"):
-            evaluate(self.doc)
-        self.doc = copy.deepcopy(self.fixture)
+    def test_each_mode_binds_every_comparison_input(self):
         row = self.doc["rows"][0]
-        row["inputs"]["candidate"] = "f" * 64
-        for mode in ("integrated", "standalone"):
-            row[mode]["input_digest"] = digest(row["inputs"])
-        self.assertIn("pilot_pins_differ", self.result("code-sensei", "amplified")["reasons"])
+        for field in row["inputs"]:
+            changed = copy.deepcopy(row["inputs"])
+            if field == "repositories":
+                changed[field][0]["commit"] = "0" * len(changed[field][0]["commit"])
+            else:
+                changed[field] = "f" * 64
+            changed_digest = digest(changed)
+            self.assertNotEqual(changed_digest, digest(row["inputs"]))
+            for mode in ("standalone", "integrated"):
+                with self.subTest(field=field, mode=mode):
+                    row[mode]["input_digest"] = changed_digest
+                    try:
+                        with self.assertRaisesRegex(EvidenceError, "comparison_inputs_differ"):
+                            evaluate(self.doc)
+                    finally:
+                        row[mode]["input_digest"] = digest(row["inputs"])
+
+    def test_independently_prepared_product_inputs_can_differ_between_pairs(self):
+        for product in PRODUCTS:
+            for row in self.doc["rows"]:
+                if row["product"] != product:
+                    continue
+                pin = row["inputs"]["repositories"][0]
+                pin["commit"] = digest([product, row["scenario"], "commit"])[:len(pin["commit"])]
+                for field in ("candidate", "task", "policy", "scope", "budget", "oracle", "toolchain"):
+                    row["inputs"][field] = digest([product, row["scenario"], field])
+                for mode in ("standalone", "integrated"):
+                    row[mode]["input_digest"] = digest(row["inputs"])
+        report = evaluate(self.doc)
+        self.assertEqual(report["decision"], "hold")
+        for target in report["targets"]:
+            with self.subTest(product=target["product"]):
+                self.assertEqual(target["status"], "unverified")
+                self.assertTrue(all(cell["status"] == "fixture_only" for cell in target["cells"]))
+
+    def test_unsupported_gaps_stay_disabled_and_cannot_qualify_a_requested_target(self):
+        product = "code-sensei"
+        code_target = next(target for target in self.doc["targets"] if target["product"] == product)
+        other_platform = next(platform for platform in PLATFORMS if platform != code_target["platform"])
+        self.doc["targets"].append(code_target | {"platform": other_platform})
+        self.doc["rows"].extend(row | {"platform": other_platform}
+                                for row in list(self.doc["rows"]) if row["product"] == product)
+        for row in self.doc["rows"]:
+            row["evidence"] = "installed_offline"
+        self.doc["projection"]["evidence"] = "installed_offline"
+        wheels = {name: self.wheel(name) for name in DISTRIBUTIONS}
+        proofs = {
+            name: self.proof(name, rows=[row for row in self.doc["rows"] if row["product"] == name],
+                             unsupported_routes=("api", "native_cli"))
+            for name in PRODUCTS
+        }
+
+        supported_only = evaluate(self.doc, wheels=wheels, proofs=proofs)
+        self.assertEqual(supported_only["decision"], "eligible_for_offline_opt_in")
+        self.assertFalse(supported_only["dispatch_authority"])
+        self.assertTrue(supported_only["gaps"])
+        self.assertTrue(all(gap["status"] == "unsupported" for gap in supported_only["gaps"]))
+        self.assertTrue(all(target["status"] == "verified_with_gain" for target in supported_only["targets"]))
+
+        self.doc["targets"].append(code_target | {"route": "api"})
+        requested_unsupported = evaluate(self.doc, wheels=wheels, proofs=proofs)
+        self.assertEqual(requested_unsupported["decision"], "hold")
+        failed = next(target for target in requested_unsupported["targets"] if target["route"] == "api")
+        self.assertEqual(failed["status"], "unsupported")
+        self.assertEqual(failed["summary"]["integrated"]["verified_successes"], 0)
+        self.assertFalse(requested_unsupported["dispatch_authority"])
+
+    def test_proof_refuses_foreign_or_absent_rows_even_with_a_valid_local_row(self):
+        product = "code-sensei"
+        wheels = {name: self.wheel(name) for name in (product, "sensei-core")}
+        local = self.doc["rows"][0]
+        foreign = next(row for row in self.doc["rows"] if row["product"] != product)
+        for row in (foreign, local | {"evidence": "source_only"}):
+            with self.subTest(product=row["product"], evidence=row["evidence"]):
+                proof = self.proof(product, rows=[local, row])
+                report = evaluate(self.doc, wheels=wheels, proofs={product: proof})
+                self.assertEqual(report["qualifications"][product]["status"], "qualification_rows_mismatch")
+                self.assertEqual(report["decision"], "hold")
+
+    def test_proof_refuses_unsupported_route_with_unclaimed_observations(self):
+        product = "code-sensei"
+        wheels = {name: self.wheel(name) for name in (product, "sensei-core")}
+        target = next(target for target in self.doc["targets"] if target["product"] == product)
+        local = self.doc["rows"][0]
+        self.doc["targets"].append(target | {"route": "api"})
+        self.doc["rows"].append(local | {"route": "api"})
+        proof = self.proof(product, rows=[local], unsupported_routes=("api",))
+        report = evaluate(self.doc, wheels=wheels, proofs={product: proof})
+        self.assertEqual(report["qualifications"][product]["status"], "qualification_unsupported_route_conflict")
+        self.assertEqual(report["decision"], "hold")
 
     def test_missing_cost_is_distinct_from_zero(self):
         self.doc["rows"][0]["integrated"]["usage_units"] = None

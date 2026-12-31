@@ -113,9 +113,9 @@ The top-level keys are closed. This minimal example reports gaps.
   `tree`) and SHA-256 pins `candidate`, `policy`, `scope`, `task`,
   `budget`, `oracle` and `toolchain`. The toolchain pin covers graph and
   selector versions, route configuration and measurement settings. Both modes
-  reference the same `inputs` digest. Compare the same candidate, task,
-  repository pins and oracle across products. Use each product's independently
-  applied effective policy.
+  in a row must reference the complete `inputs` digest. Each product can
+  supply its own pinned tasks, candidates and independently applied policy.
+  The shared scenario defines the expected native outcome for each product.
 - Each observation carries `input_digest`, its native `decision`,
   `initial_attempts`, candidate `attempts`, sorted unique `findings` and
   `tests` digests, `required` and `covered` evidence counts,
@@ -143,8 +143,10 @@ object), `rows` (sorted unique full row digests), and `unsupported_routes`
 (sorted unique subset of `api` and `native_cli`). Its `checks` are three true
 claims from the product run, `outside_checkout`, `standalone_without_core`
 and `explicit_opt_in`. The runner verifies these bindings against the supplied
-input. The operator must obtain proof records from the product qualification
-owners.
+input. Each claimed row must appear in the input for that product. An
+unsupported route cannot have observations for that product, including
+observations outside its proof. The operator must obtain proof records from
+the product qualification owners.
 
 Use SHA-256 of canonical JSON for object pins, where canonical means sorted
 keys, ASCII escaping and no whitespace around separators. The
@@ -165,8 +167,10 @@ denominator leaves the cost-per-success ratio unavailable.
 
 Offline opt-in eligibility requires the five verified wheels, all four
 product qualifications, the installed four-reader projection and complete
-applicable target rows with a measured gain. Keep unsupported combinations
-disabled. Live provider qualification requires its own authorized evidence.
+target rows with a measured gain. Declare unsupported routes in the product
+proof so they appear as disabled gaps. An unsupported route listed as a
+requested target holds the matrix. Live provider qualification requires its
+own authorized evidence.
 
 For rollback, disable Core selection for new tasks. Keep the compatible
 reader, original manifests and receipt bindings for admitted runs. Preserve
