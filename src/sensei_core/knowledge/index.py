@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from collections import Counter
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -124,7 +125,7 @@ def _authorize(repository, commit, tree, grant, limits, module_roots, documents,
     key = digest((
         str(common), info.st_dev, info.st_ino, grant.trust_domain, grant.repository_id,
         grant.policy_digest, paths, roots, tuple(asdict(doc) for doc in documents),
-        asdict(limits), EXTRACTOR_VERSION, RESOLUTION_VERSION, _GRAMMAR, policy,
+        asdict(limits), EXTRACTOR_VERSION, RESOLUTION_VERSION, _GRAMMAR, sys.version_info[:3], policy,
     ))
     return _Request(
         root, commit, tree, paths, limits, roots, documents, key, entries, digest((entries, sizes)),
@@ -287,9 +288,16 @@ def index(
     module_roots=(".", "src"), documents=(), policy=None, no_cache=False, rebuild=False,
 ):
     """Build or load a derived graph after validating the host's current grant."""
+    request = _authorize(repository, commit, tree, grant, limits, module_roots, documents, policy)
+    return _index(
+        request, cache_parent=cache_parent, workspace_root=workspace_root, policy=policy,
+        no_cache=no_cache, rebuild=rebuild,
+    )
+
+
+def _index(request, *, cache_parent, workspace_root, policy, no_cache, rebuild=False):
     if no_cache and rebuild:
         raise IndexError("conflicting_cache_options")
-    request = _authorize(repository, commit, tree, grant, limits, module_roots, documents, policy)
     if no_cache:
         syntax = _Syntax({})
         graph = _build(request, syntax)
@@ -354,6 +362,45 @@ def prune(*, cache_parent=None, workspace_root=None, apply=False, remove_all=Fal
     return store.prune(root, apply=apply, remove_all=remove_all)
 
 
+def refresh(
+    repository, *, base_commit, base_tree, commit, tree, grant, cache_parent=None,
+    workspace_root=None, limits=_DEFAULT_LIMITS, module_roots=(".", "src"), documents=(),
+    policy=None, no_cache=False,
+):
+    """Refresh pinned facts and return impact under this consumer's current grant."""
+    from ._index_impact import RefreshResult, compare
+
+    target = _authorize(repository, commit, tree, grant, limits, module_roots, documents, policy)
+    options = {
+        "cache_parent": cache_parent, "workspace_root": workspace_root,
+        "policy": policy, "no_cache": no_cache,
+    }
+    base = previous = None
+    try:
+        base = _authorize(
+            repository, base_commit, base_tree, grant, limits, module_roots, target.documents,
+            policy,
+        )
+    except IndexError as exc:
+        if str(exc) != "unverified_pin":
+            raise
+    if base is not None:
+        previous = _index(base, **options)
+    result = _index(target, **options)
+    impact = compare(base, previous.graph if previous else None, target, result.graph)
+    work = {
+        "base_status": previous.report["status"] if previous else "unverified",
+        "base_syntax_misses": previous.report["syntax_misses"] if previous else 0,
+        "inventory_changes": len(impact.changed_paths),
+        "invalidated_files": len(impact.affected_paths),
+        "recomputed_relationships": 0 if result.report["status"] == "hit" else (
+            len(result.graph.edges) + sum(bool(gap.fact) for gap in result.graph.gaps)
+        ),
+        "impact_status": impact.status,
+    }
+    return RefreshResult(result.graph, {**result.report, **work}, impact)
+
+
 def _root_arguments(parser):
     parser.add_argument("--cache-parent", help="Absolute physical parent for the private index")
     parser.add_argument("--workspace-root", help="Workspace root to keep separate from the index")
@@ -383,6 +430,11 @@ def _run_cli(args):
             )
         elif args.index_command == "inspect":
             report = inspect(args.repo, **_settings(args))
+        elif args.index_command == "refresh":
+            report = refresh(
+                args.repo, **_settings(args), base_commit=args.base_commit,
+                base_tree=args.base_tree, no_cache=args.no_cache,
+            ).report
         else:
             report = index(
                 args.repo, **_settings(args), rebuild=args.rebuild, no_cache=args.no_cache,
@@ -406,6 +458,13 @@ def add_cli(commands):
     status = commands.add_parser("inspect", help="Report cache status without writing")
     _source_arguments(status)
     status.set_defaults(handler=_run_cli, index_command="inspect")
+
+    update = commands.add_parser("refresh", help="Refresh against a different pinned tree")
+    _source_arguments(update)
+    update.add_argument("--base-commit", required=True)
+    update.add_argument("--base-tree", required=True)
+    update.add_argument("--no-cache", action="store_true")
+    update.set_defaults(handler=_run_cli, index_command="refresh")
 
     cleanup = commands.add_parser("prune", help="Preview eligible private index cleanup")
     _root_arguments(cleanup)
