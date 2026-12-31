@@ -137,11 +137,15 @@ def partition(root, key, *, write=False):
         except FileNotFoundError:
             if not write:
                 raise
+            fcntl.flock(fd, fcntl.LOCK_UN)
             _lock(fd, exclusive=True)
-            if len(_partition_names(fd)) == _MAX_PARTITIONS:
-                raise CacheMiss("cache_capacity")
-            with _dir(fd, key, create=True, private=True):
-                pass
+            names = _partition_names(fd)
+            if key not in names:
+                if len(names) == _MAX_PARTITIONS:
+                    raise CacheMiss("cache_capacity")
+                with _dir(fd, key, create=True, private=True):
+                    pass
+            fcntl.flock(fd, fcntl.LOCK_UN)
             _lock(fd, exclusive=False)
         with _dir(fd, key, private=True) as part:
             _lock(part, exclusive=write)

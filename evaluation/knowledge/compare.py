@@ -304,8 +304,10 @@ def run_comparison():
                 parser[case] = {"cold": cold, "warm": warm, "gap_codes": sorted({g.code for g in graph.gaps}),
                                 "cached_blobs": len(kwargs["syntax_cache"]), "persistent_bytes": 0,
                                 **_ast_phases(graph, source)}
-                prepared[case] = graph
-            graph = prepared[case]
+                prepared[case] = (request.tree, frozenset(allowed), graph)
+            pinned_tree, pinned_paths, graph = prepared[case]
+            if (request.tree, allowed) != (pinned_tree, pinned_paths):
+                raise ValueError("comparison_scope_changed")
             annotations = {path: tuple(text.split()[:128]) for path, text in source.items()}
             terms = safe_metadata(graph, allowed, annotations)
             query = _tokens(request.task)

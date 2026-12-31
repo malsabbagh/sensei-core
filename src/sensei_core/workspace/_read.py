@@ -1,8 +1,8 @@
 """Bounded descriptor-relative reads of workspace v1 files."""
 
 import errno
-import math
 import json
+import math
 import os
 import re
 import stat

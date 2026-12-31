@@ -3,7 +3,7 @@
 import hashlib
 import os
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from . import _v1 as v1
 from ._read import (
@@ -113,7 +113,7 @@ def _validate_pins(subject_ref, native_identity):
 
 def _clock(now, max_age_seconds):
     if now is None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
     require(isinstance(now, datetime) and now.utcoffset() is not None, "invalid_freshness_policy")
     require(
         type(max_age_seconds) is int and 0 <= max_age_seconds <= 2_147_483_647,
@@ -178,9 +178,11 @@ def _peers(root_fd, workspace):
     peers = {}
     for product in v1.PRODUCTS:
         try:
-            with directory((product,), parent=root_fd, missing="peer_absent") as peer_fd:
-                with directory(("v1", "runs"), parent=peer_fd, missing="peer_v1_unavailable"):
-                    peers[product] = "present"
+            with (
+                directory((product,), parent=root_fd, missing="peer_absent") as peer_fd,
+                directory(("v1", "runs"), parent=peer_fd, missing="peer_v1_unavailable"),
+            ):
+                peers[product] = "present"
         except Refusal as error:
             peers[product] = {
                 "peer_absent": "absent",

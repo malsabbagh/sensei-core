@@ -8,6 +8,9 @@ import unittest
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
+
+from test_l2 import FakeHost, route_for
 
 from sensei_core.artifacts.projection import project_graphs
 from sensei_core.artifacts.wire import canonical
@@ -31,8 +34,6 @@ from sensei_core.knowledge.enrichment import (
 from sensei_core.privacy import Boundary, PrivacySession
 from sensei_core.providers.api import Admission, HostGrant, HttpReply
 from sensei_core.usage.budget import BudgetPolicy, LedgerState, Reservations, Resources
-
-from test_l2 import FakeHost, route_for
 
 REPO = "billing"
 LEDGER = Module(REPO, "ledger.py")
@@ -161,9 +162,11 @@ class EnrichmentTests(unittest.TestCase):
             self.plan(dependencies=(Module(REPO, "outside.py"),))
         with self.assertRaisesRegex(EnrichmentError, "^snapshot_not_verified$"):
             self.plan(grant=self.grant | {"snapshot_digest": "0" * 64})
-        with PrivacySession() as task:
-            with self.assertRaisesRegex(EnrichmentError, "^enrichment_not_enabled$"):
-                prepare_request(plan, Boundary(task), enabled=True, invoke=False)
+        with (
+            PrivacySession() as task,
+            self.assertRaisesRegex(EnrichmentError, "^enrichment_not_enabled$"),
+        ):
+            prepare_request(plan, Boundary(task), enabled=True, invoke=False)
 
     def test_fake_call_review_cache_and_frozen_replay(self):
         plan = self.plan()
@@ -261,6 +264,31 @@ class EnrichmentTests(unittest.TestCase):
         self.assertIsNone(self.cache.load(changed))
         with self.assertRaisesRegex(EnrichmentError, "^citation_unverified$"):
             validate_annotation(changed, self.annotation(plan))
+
+    def test_exception_releases_only_a_reservation_that_has_not_started(self):
+        plan = self.plan()
+        for started in (False, True):
+            with self.subTest(started=started), PrivacySession() as task:
+                boundary = Boundary(task)
+                host = FakeHost()
+                memory = MemoryLedger()
+                ledger = Reservations(memory, authority="review")
+                request = self.grant_request(plan, boundary, host)
+
+                def fail(*_args, started=started, **options):
+                    if started:
+                        self.assertTrue(options["host"].consume(options["grant"]))
+                    raise RuntimeError("Synthetic host detail")
+
+                with (
+                    patch("sensei_core.knowledge.enrichment.submit", side_effect=fail),
+                    self.assertRaisesRegex(EnrichmentError, "^enrichment_dispatch_unconfirmed$"),
+                ):
+                    self.invoke(plan, boundary, host, ledger, **request)
+                self.assertEqual(memory.state.reservations[0].state,
+                                 "in_flight" if started else "released")
+                self.assertEqual(ledger.inspect().in_flight, int(started))
+                self.assertFalse(host.sends)
 
     def test_cost_hold_and_unknown_delivery_never_regenerate(self):
         plan = self.plan()

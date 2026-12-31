@@ -2,6 +2,7 @@ import json
 import sqlite3
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,12 +18,28 @@ from evaluation.knowledge.compare import (
     components,
     overlap_rank,
     pagerank,
+    run_comparison,
     safe_metadata,
     traversal_rank,
 )
+from sensei_core.benchmark import run
 
 
 class EvaluationTests(unittest.TestCase):
+    def test_comparison_rejects_changed_candidate_scope_before_graph_reuse(self):
+        def vary_scope(selector, *, split):
+            def changed(request):
+                selector(request)
+                return selector(replace(request, candidates=request.candidates[:-1]))
+
+            return run(changed, split=split)
+
+        with (
+            patch("evaluation.knowledge.compare.run", side_effect=vary_scope),
+            self.assertRaisesRegex(ValueError, "^comparison_scope_changed$"),
+        ):
+            run_comparison()
+
     def test_feature_probes_and_unavailable_fts5(self):
         connection = Mock()
         connection.execute.side_effect = sqlite3.OperationalError("no such module: fts5")

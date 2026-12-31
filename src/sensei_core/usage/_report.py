@@ -2,7 +2,16 @@
 
 from decimal import Decimal, localcontext
 
-from . import _CONTEXT, PriceBook, UsageError, _counter, price, reconcile, rounded_amount
+from . import (
+    _CONTEXT,
+    _EMPTY_PRICE_BOOK,
+    PriceBook,
+    UsageError,
+    _counter,
+    price,
+    reconcile,
+    rounded_amount,
+)
 
 _GROUPS = ("provider", "product", "task")
 
@@ -80,7 +89,7 @@ def _compare(observed, unresolved, limit, currency=None):
 
 
 def report(
-    receipts, book: PriceBook = PriceBook(), *, group_by=(), since_ms=None, until_ms=None,
+    receipts, book: PriceBook = _EMPTY_PRICE_BOOK, *, group_by=(), since_ms=None, until_ms=None,
     limits=None,
 ):
     if (

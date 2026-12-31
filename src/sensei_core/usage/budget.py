@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from decimal import Decimal, localcontext
 from typing import Protocol, TypeVar
 
-from . import UsageError, _amount, _CONTEXT, _currency, _identity
+from . import _CONTEXT, UsageError, _amount, _currency, _identity
 
 _NUMERIC = ("calls", "time_ms", "tokens")
 _DIMENSIONS = (*_NUMERIC, "cost")
