@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from importlib.resources import files
 
 __all__ = [
-    "Finding", "PrivacyError", "PrivacySession", "add_cli", "assess", "cases",
+    "Attachment", "Boundary", "BoundaryReceipt", "DispatchResult", "Finding",
+    "NativeWorkspace", "Prepared", "PrivacyError", "PrivacySession", "add_cli", "assess", "cases",
     "require_clean", "validate_policy", "validate_report",
 ]
 
@@ -221,4 +222,8 @@ def __getattr__(name):
         from . import session
 
         return getattr(session, name)
+    if name in {"Attachment", "Boundary", "BoundaryReceipt", "DispatchResult", "NativeWorkspace", "Prepared"}:
+        from . import boundary
+
+        return getattr(boundary, name)
     raise AttributeError(name)
