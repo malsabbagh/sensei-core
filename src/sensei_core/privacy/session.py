@@ -226,9 +226,12 @@ def _walk(value: object, state: _Pass, *, emit: bool, depth: int = 0, code=False
             if len(local) > 64 or len(domain) > 254:
                 raise PrivacyError("unsupported_split_email")
             combined = f"{local}@{domain}"
-            if not _EMAIL.fullmatch(combined):
-                raise PrivacyError("unsupported_split_email")
-            email_action = state.treatment("email")
+            if _LABEL.fullmatch(local) or _LABEL.fullmatch(domain):
+                email_action = max(state.treatment("email"), "mask", key=_ACTIONS.index)
+            else:
+                if not _EMAIL.fullmatch(combined):
+                    raise PrivacyError("unsupported_split_email")
+                email_action = state.treatment("email")
         projected = {}
         for key, item in value.items():
             new_key = _walk(key, state, emit=emit, depth=depth + 1)
@@ -328,7 +331,7 @@ class PrivacySession:
         self._owner = None
         self._closed = True
 
-    def _run(self, value, *, native_action, emit):
+    def _run(self, value, *, native_action, emit, finalize=None):
         self._available()
         if not _action(native_action):
             raise PrivacyError("invalid_native_action")
@@ -348,6 +351,8 @@ class PrivacySession:
             if emit:
                 if action == "block":
                     raise PrivacyError("policy_block")
+                if finalize is not None:
+                    result = finalize(result)
                 self._aliases = state.aliases
                 self._alias_characters = state.alias_characters
             return result, action, sorted(state.found), state.lookalike
