@@ -1,10 +1,16 @@
-"""P1 offline classification for synthetic comparison. Never authorizes dispatch."""
+"""Offline privacy assessment and task-scoped projections."""
 
 import json
 import math
 import re
 from dataclasses import dataclass
 from importlib.resources import files
+
+__all__ = [
+    "Attachment", "Boundary", "BoundaryReceipt", "DispatchResult", "Finding",
+    "NativeWorkspace", "Prepared", "PrivacyError", "PrivacySession", "add_cli", "assess", "cases",
+    "require_clean", "validate_policy", "validate_report",
+]
 
 _POLICY = "sensei.privacy/1"
 _REPORT = "sensei.privacy-report/1"
@@ -191,3 +197,33 @@ def assess(packet: dict, *, policy: dict | None = None, native_action: str = "co
     _inspect(packet, found, _Budget())
     action = max([native_action, *(actions[k] for k in found)], key=_ACTIONS.index)
     return {"version": _REPORT, "action": action, "categories": sorted(found)}
+
+
+def add_cli(commands):
+    """Register offline privacy commands without importing the projection engine."""
+    privacy = commands.add_parser("privacy", help="Screen or project a bounded stdin payload")
+    operations = privacy.add_subparsers(dest="privacy_command", required=True)
+    for name in ("scan", "sanitize"):
+        operation = operations.add_parser(name)
+        formats = operation.add_mutually_exclusive_group()
+        formats.add_argument("--json", dest="input_format", action="store_const", const="json")
+        formats.add_argument("--text", dest="input_format", action="store_const", const="text")
+        operation.set_defaults(input_format="json", handler=_run_cli)
+
+
+def _run_cli(args):
+    from ._cli import run
+
+    return run(args)
+
+
+def __getattr__(name):
+    if name in {"Finding", "PrivacySession", "require_clean"}:
+        from . import session
+
+        return getattr(session, name)
+    if name in {"Attachment", "Boundary", "BoundaryReceipt", "DispatchResult", "NativeWorkspace", "Prepared"}:
+        from . import boundary
+
+        return getattr(boundary, name)
+    raise AttributeError(name)

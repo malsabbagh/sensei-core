@@ -63,7 +63,12 @@ exit. To produce a retained wheel, run `uv build --offline --no-build-isolation
   `config/` includes the immutable resolver and two synthetic inputs.
   `privacy/` contains the policy, report schema and labeled cases.
   `benchmark/` contains the history generator, request manifest, scoring
-  key and output schema. All four are subpackages of `sensei_core`.
+  key and output schema.
+* `knowledge/` extracts pinned facts and stores disposable derived indexes.
+  `context/` ranks and packs approved evidence. `artifacts/` provides
+  independently validated snapshot exchange. `workspace/` reads existing
+  workspace v1 exports. `providers/` resolves host-selected routes and
+  `usage/` reconciles normalized observations and host budget decisions.
 * `evaluation/` holds source-only conformance, comparison and replay tools, plus selector
   vectors. `docs/` explains operator behavior and experiment limitations.
 

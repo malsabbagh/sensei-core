@@ -155,3 +155,9 @@ bytes), idna 3.22 (BSD-3-Clause, 336,191) and dnspython 2.9.2 (ISC,
 1,168,554). DNS deliverability was disabled. It recognized Unicode but missed
 the split address. Source sizes exclude metadata, bytecode and runtime memory.
 These small fixtures support regression checks only.
+
+## P2 task-local projections
+
+The [projection guide](privacy-projection.md) describes the separate P2
+session and stdin commands. P1 assessment and its corpus remain the
+baseline for comparisons.

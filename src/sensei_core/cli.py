@@ -26,6 +26,9 @@ class Parser(argparse.ArgumentParser):
 
 
 def _doctor(args):
+    from .workspace import doctor_workspace
+
+    workspace = doctor_workspace(args.sensei_dir, config=args.config)
     print(
         json.dumps(
             {
@@ -33,11 +36,12 @@ def _doctor(args):
                 "python": ".".join(map(str, sys.version_info[:2])),
                 "private_init_supported": os.name == "posix",
                 "offline": True,
+                "workspace": workspace,
             },
             sort_keys=True,
         )
     )
-    return 0
+    return workspace.get("inspection", {}).get("exit_code", 0)
 
 
 def _init(args):
@@ -52,6 +56,8 @@ def _init(args):
 
 
 def main(argv=None) -> int:
+    from . import workspace
+
     parser = Parser(prog="sensei-core", description="Offline Sensei operator tools.")
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
     commands = parser.add_subparsers(required=True)
@@ -59,6 +65,7 @@ def main(argv=None) -> int:
         "doctor", help="Report local capabilities without probing services"
     )
     doctor.add_argument("--json", action="store_true", required=True)
+    workspace.add_doctor_args(doctor)
     doctor.set_defaults(handler=_doctor)
 
     init = commands.add_parser("init", help="Create an empty private state root")
@@ -73,9 +80,21 @@ def main(argv=None) -> int:
     )
     init.set_defaults(handler=_init)
 
-    from . import config, contracts
+    from . import config, contracts, privacy, providers, usage
+    from .artifacts import cli as artifact_cli
+    from .context import packing
+    from .knowledge import index
 
     contracts.add_cli(commands)
     config.add_cli(commands)
+    privacy.add_cli(commands)
+    providers.add_cli(commands)
+    usage.add_cli(commands)
+    workspace.add_cli(commands)
+    packing.add_cli(commands)
+    knowledge = commands.add_parser("knowledge", help="Manage bounded offline knowledge")
+    operations = knowledge.add_subparsers(required=True)
+    index.add_cli(operations)
+    artifact_cli.add_cli(operations)
     args = parser.parse_args(argv)
     return args.handler(args)
