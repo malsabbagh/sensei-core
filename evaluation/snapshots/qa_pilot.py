@@ -1,5 +1,6 @@
 """Measure QA's installed retry controls with original, offline fixtures."""
 
+import argparse
 import hashlib
 import itertools
 import json
@@ -10,6 +11,7 @@ import tempfile
 import zipfile
 from base64 import urlsafe_b64encode
 from importlib.resources import files
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
 _ROLES = ("gateway", "service", "client")
@@ -95,7 +97,7 @@ def _source(attempts):
 
 def _commit(root, filename, count, title):
     (root / filename).write_bytes(_source(count))
-    _git(root, "add", "--", filename)
+    _git(root, "add", "--", ".")
     _git(root, "commit", "-q", "-m", title)
     return _git(root, "rev-parse", "HEAD").decode().strip()
 
@@ -126,7 +128,7 @@ def _wheel(directory, module, source):
     return path, _sha(path.read_bytes())
 
 
-def _build_phase(directory, initial, target, policy_digest, probe_source):
+def _build_phase(directory, initial, target, policy_digest, probe_source, *, qualifier=None):
     directory.mkdir()
     runtime = {}
     pins = {}
@@ -135,6 +137,8 @@ def _build_phase(directory, initial, target, policy_digest, probe_source):
         filename = f"{module}.py"
         checkout = directory / role
         checkout.mkdir()
+        if qualifier is not None and role == "gateway":
+            (checkout / qualifier.POLICY_PATH).write_text(qualifier.POLICY_TEXT, encoding="utf-8")
         _git(checkout, "init", "-q", "--template=", "--object-format=sha1", "-b", "main")
         base = _commit(checkout, filename, start, "Initial synthetic retry layer")
         commit = base
@@ -186,7 +190,7 @@ def _build_phase(directory, initial, target, policy_digest, probe_source):
     }
 
 
-def _snapshot(subject, *, omit_gateway=False):
+def _snapshot(subject, *, omit_gateway=False, source_only=False):
     from sensei_core.artifacts import create_snapshot
 
     runtime = subject["runtime"]
@@ -210,6 +214,26 @@ def _snapshot(subject, *, omit_gateway=False):
         for caller, callee in itertools.pairwise(_ROLES)
         if caller != "gateway" or not omit_gateway
     ]
+    if source_only:
+        from sensei_core.knowledge import build_graph
+
+        # The QA probe binds callbacks at runtime. Their targets are not static source facts.
+        grant["extractor"] = "python-ast.v1"
+        facts = []
+        for pin in repositories:
+            role = pin["id"]
+            if omit_gateway and role == "gateway":
+                continue
+            path = f"retry_{role}.py"
+            graph = build_graph(roots[role], commit=pin["commit"], tree=pin["tree"], paths=(path,))
+            source, = graph.files
+            function, = (fact for fact in source.facts if fact.kind == "function" and fact.name == "invoke")
+            _expect(source.status == "covered", "shared_candidate_source_unavailable")
+            facts.append({
+                "repo": role, "path": path, "start": function.span.line, "end": function.span.end_line,
+                "kind": "symbol", "subject": function.name, "target": "", "origin": "observed",
+                "confidence": "exact",
+            })
     record = create_snapshot(grant=grant, roots=roots, facts=facts)
     return _json(record), {**grant, "snapshot_digest": record["digest"]}, roots
 
@@ -238,16 +262,20 @@ def _denied(subject, subject_sha, snapshot, audit):
     return {"admission": "denied", "pilot": "held", "subprocess_launches": audit.preflight_launches}
 
 
-def _measure(subject, expected, *, omit_gateway=False, negative=None):
+def _measure(
+    subject, expected, *, omit_gateway=False, negative=None, snapshot=None, source_only=False,
+):
     from qasensei_v2.architecture.retry_impact import run_retry_impact
     from qasensei_v2.common import canon, normalized_sha
     from qasensei_v2.core_snapshot import admit_snapshot
 
-    snapshot = _snapshot(subject, omit_gateway=omit_gateway)
+    if snapshot is None:
+        snapshot = _snapshot(subject, omit_gateway=omit_gateway)
     raw, grant, roots = snapshot
     admitted = admit_snapshot(raw, grant=grant, roots=roots)
     _expect(admitted.status == "verified", "snapshot_not_admitted")
-    _expect(len(admitted.observed) == 2 - int(omit_gateway), "snapshot_fact_count_mismatch")
+    expected_facts = (3 if source_only else 2) - int(omit_gateway)
+    _expect(len(admitted.observed) == expected_facts, "snapshot_fact_count_mismatch")
     pin = _sha(canon(subject))
     denied = _denied(subject, pin, snapshot, negative) if negative is not None else None
     result = run_retry_impact(subject, pin, knowledge=admitted, max_checks=3)
@@ -258,7 +286,7 @@ def _measure(subject, expected, *, omit_gateway=False, negative=None):
     selection = result["selection"]
     _expect(
         selection["required"] == selection["selected"] == _REQUIRED
-        and selection["missing_required_knowledge_edges"] == int(omit_gateway),
+        and selection["missing_required_knowledge_edges"] == (2 if source_only else int(omit_gateway)),
         "native_check_selection_mismatch",
     )
     bound, error, success = result["observations"]
@@ -280,8 +308,15 @@ def _measure(subject, expected, *, omit_gateway=False, negative=None):
         and result["subject_sha256"] == pin,
         "native_receipt_binding_mismatch",
     )
+    owner = result.get("runtime_owner", "unverified")
+    jitter = result.get("runtime_jitter", "unverified")
+    limitations = set(result["limitations"])
+    expected_limitations = {"jitter_unverified"}
+    if owner == "unverified":
+        expected_limitations.add("retry_owner_unverified")
     _expect(
-        set(result["limitations"]) == {"retry_owner_unverified", "jitter_unverified"},
+        owner in ("unverified", "passed" if expected <= 3 else "failed")
+        and jitter == "unverified" and limitations == expected_limitations,
         "native_limitations_unverified",
     )
     return {
@@ -292,31 +327,53 @@ def _measure(subject, expected, *, omit_gateway=False, negative=None):
         "successful_attempts": success["attempts"],
         "missing_knowledge_edges": selection["missing_required_knowledge_edges"],
         "native_receipt_sha256": result["native_receipt_sha256"],
+        "runtime_owner": owner, "runtime_jitter": jitter,
+        "layer_calls": bound.get("layer_calls"),
     }, denied
 
 
-def _pair(directory, initial, changed, counts, policy, probe, audit=None):
-    before = _build_phase(directory / "baseline", initial, initial, policy, probe)
-    after = _build_phase(directory / "candidate", initial, changed, policy, probe)
+def _pair(directory, initial, changed, counts, policy, probe, audit=None, *, qualifier=None):
+    before = _build_phase(directory / "baseline", initial, initial, policy, probe, qualifier=qualifier)
+    after = _build_phase(directory / "candidate", initial, changed, policy, probe, qualifier=qualifier)
     detected_changes = [
         role for role in _ROLES if before["runtime"][role]["receipt"] != after["runtime"][role]["receipt"]
     ]
     _expect(detected_changes == after["changed"], "fixture_change_set_mismatch")
     baseline, _ = _measure(before, counts[0])
-    candidate, denied = _measure(after, counts[1], omit_gateway=audit is not None, negative=audit)
-    return {
-        "changed": detected_changes,
-        "baseline": baseline,
-        "candidate": candidate,
-    }, denied
+    omit_gateway = audit is not None
+    source_only = qualifier is not None
+    snapshot = _snapshot(after, omit_gateway=omit_gateway, source_only=source_only)
+    candidate, denied = _measure(
+        after, counts[1], omit_gateway=omit_gateway, negative=audit,
+        snapshot=snapshot, source_only=source_only,
+    )
+    result = {"changed": detected_changes, "baseline": baseline, "candidate": candidate}
+    if qualifier is not None:
+        try:
+            result["shared_candidate"] = qualifier.qualify(after, before, snapshot, candidate)
+        except qualifier.QualificationError as error:
+            raise PilotError(str(error)) from None
+    return result, denied
+
+
+def _qualifier():
+    path = Path(__file__).resolve().with_name("shared_retry.py")
+    spec = spec_from_file_location("sensei_evaluation_shared_retry", path)
+    _expect(spec is not None and spec.loader is not None, "shared_candidate_probe_unavailable")
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--qualify-shared-candidate", action="store_true")
+    args = parser.parse_args()
     audit = OfflineAudit()
     sys.addaudithook(audit)
     report = {
         "version": 1, "status": "incomplete", "controls": {},
-        "limitations": ["synthetic_wheels_only", "retry_owner_unverified", "jitter_unverified"],
+        "limitations": ["synthetic_wheels_only", "jitter_unverified"],
     }
     try:
         from qasensei_v2.architecture.retry import CLIENT_RETRY_POLICY
@@ -324,23 +381,26 @@ def main():
 
         probe = files("qasensei_v2.architecture").joinpath("retry_probe.py").read_bytes()
         policy = normalized_sha(CLIENT_RETRY_POLICY)
+        qualifier = _qualifier() if args.qualify_shared_candidate else None
         _expect(CLIENT_RETRY_POLICY["max_total_attempts"] == 3, "unsupported_retry_policy")
         for name, initial, changed, counts in _CASES:
             with tempfile.TemporaryDirectory(prefix="sensei-qa-pilot-") as path:
                 directory = Path(path).resolve()
-                original_temp = tempfile.tempdir
-                tempfile.tempdir = str(directory)
-                try:
-                    control, denied = _pair(
-                        directory, initial, changed, counts, policy, probe,
-                        audit if name == "service_only" else None,
-                    )
-                    report["controls"][name] = control
-                    if denied is not None:
-                        report["forbidden_grant"] = denied
-                finally:
-                    tempfile.tempdir = original_temp
+                control, denied = _pair(
+                    directory, initial, changed, counts, policy, probe,
+                    audit if name == "service_only" else None,
+                    qualifier=qualifier if name == "service_only" else None,
+                )
+                report["controls"][name] = control
+                if denied is not None:
+                    report["forbidden_grant"] = denied
             _expect(not directory.exists(), "fixture_cleanup_unverified")
+        if any(
+            control[side]["runtime_owner"] == "unverified"
+            for control in report["controls"].values()
+            for side in ("baseline", "candidate")
+        ):
+            report["limitations"].append("retry_owner_unverified")
         report["status"] = "passed"
     except ImportError:
         report["reason"] = "installed_packages_unavailable"
