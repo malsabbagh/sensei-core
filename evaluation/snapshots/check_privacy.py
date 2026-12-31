@@ -6,6 +6,7 @@ import json
 import re
 import sys
 from functools import partial
+from types import MappingProxyType
 
 _CANARY = "composed-fixture-person@example.invalid"
 _TEXT = "Keep the fixture summary."
@@ -228,12 +229,15 @@ def _qa(module, session, verify, aliases):
     return raw, changed, revoked, foreign
 
 
-_PRODUCTS = {
+# Keep the required wiring immutable so the active registry can be checked
+# before a partial probe could report success.
+_REQUIRED_PRODUCTS = MappingProxyType({
     "code": ("code_sensei.outbound_privacy", _code),
     "manager": ("manager_sensei.outbound_privacy", _manager),
     "qa": ("qasensei_v2.outbound_privacy", _qa),
     "review": ("review_sensei.outbound_privacy", _review),
-}
+})
+_PRODUCTS = _REQUIRED_PRODUCTS
 
 
 def _evaluate(name, check, privacy, aliases):
@@ -273,7 +277,9 @@ def main():
     sys.addaudithook(_offline)
     importlib.invalidate_caches()
     report = {"version": 1, "products": {}}
+    products = _PRODUCTS
     try:
+        _must(products == _REQUIRED_PRODUCTS, "invalid_product_registrations")
         privacy = importlib.import_module("sensei_core.privacy")
         if not callable(privacy.require_clean) or not callable(
             getattr(privacy.PrivacySession, "require_clean", None)
@@ -302,7 +308,7 @@ def main():
         report["status"] = "failed"
         report["reason"] = "core_check_failed"
     else:
-        for product, (name, check) in _PRODUCTS.items():
+        for product, (name, check) in products.items():
             report["products"][product] = _evaluate(name, check, privacy, aliases)
         statuses = {row["status"] for row in report["products"].values()}
         if statuses == {"passed"}:
