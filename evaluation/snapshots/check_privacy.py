@@ -3,12 +3,16 @@
 import hashlib
 import importlib
 import json
+import re
 import sys
 from functools import partial
 
 _CANARY = "composed-fixture-person@example.invalid"
 _TEXT = "Keep the fixture summary."
 _DIRTY = f"{_TEXT} Contact {_CANARY}"
+_PROJECTED_CANARY = re.compile(
+    re.escape(_DIRTY.removesuffix(_CANARY)) + r"\[SENSEI-[0-9a-f]{32}-[1-9][0-9]{0,3}\]"
+)
 _BINDING = hashlib.sha256(b"synthetic privacy approval").hexdigest()
 
 
@@ -23,15 +27,29 @@ class Evidence:
         self.verify = verify
         self.changed_seen = False
         self.changed_verified = False
+        self._expected = None
 
     def __call__(self, packet, **options):
-        serialized = json.dumps(packet)
-        projected = _TEXT in serialized and _CANARY not in serialized and "[SENSEI-" in serialized
-        self.changed_seen |= projected
+        self.changed_seen |= _has_projection(packet)
+        expected = self._expected
+        matches = expected is not None and _packet_digest(packet) == expected
         result = self.verify(packet, **options)
         _must(result is None, "privacy_verifier_invalid_result")
-        # The active Core verifier rejects aliases that it did not issue.
-        self.changed_verified |= projected
+        # Core accepts only aliases issued by the live session. Count that
+        # verdict only for the exact packet supplied at the tested boundary.
+        self.changed_verified |= matches and _packet_digest(packet) == expected
+
+    def check_projection(self, packet, check, refusal):
+        _projected(packet)
+        expected = self._expected = _packet_digest(packet)
+        self.changed_verified = False
+        try:
+            status = _status(check, refusal)
+            if status == "allowed":
+                self.changed_verified &= _packet_digest(packet) == expected
+            return status
+        finally:
+            self._expected = None
 
 
 def _must(condition, reason):
@@ -52,9 +70,18 @@ def _denials(aliases, check, refusal):
     return {name: _status(partial(check, text), refusal) for name, text in aliases.items()}
 
 
-def _projected(packet):
+def _packet_digest(packet):
+    data = json.dumps(packet, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(data).digest()
+
+
+def _has_projection(packet):
     text = json.dumps(packet)
-    _must(_CANARY not in text and _TEXT in text and "[SENSEI-" in text, "changed_canary_unclean")
+    return _CANARY not in text and _PROJECTED_CANARY.search(text) is not None
+
+
+def _projected(packet):
+    _must(_has_projection(packet), "changed_canary_unclean")
 
 
 def _code(module, session, verify, aliases):
@@ -78,9 +105,7 @@ def _code(module, session, verify, aliases):
         confirmed = confirm(accepted)
         raw = _status(lambda: confirm(dirty), refusal)
         projected = module.project_packet(dirty, allow_changes=True, **options)
-        _projected(projected)
-        changed = _status(lambda: confirm(projected), refusal)
-        _must(verify.changed_seen, "changed_canary_verification_unobserved")
+        changed = verify.check_projection(projected, lambda: confirm(projected), refusal)
 
         foreign = _denials(aliases, lambda text: confirm({**good, "body": text}),
                            refusal)
@@ -112,13 +137,16 @@ def _manager(module, session, verify, aliases):
         raw = _status(
             lambda: module.require_export_clean(dirty, destination=destination), module.PrivacyRefusal,
         )
-        def project_and_check(payload):
-            projection = task.project(payload, destination=destination)
-            _projected(projection.value)
-            check_wire(projection.value)
-
-        changed = _status(lambda: project_and_check(dirty), module.PrivacyRefusal)
-        _must(verify.changed_seen, "changed_canary_verification_unobserved")
+        try:
+            projection = task.project(dirty, destination=destination)
+        except module.PrivacyRefusal:
+            # Manager verifies its projection before handing it to the wire gate.
+            _must(verify.changed_seen, "changed_canary_verification_unobserved")
+            changed = "held"
+        else:
+            changed = verify.check_projection(
+                projection.value, lambda: check_wire(projection.value), module.PrivacyRefusal,
+            )
 
         foreign = _denials(
             aliases, lambda text: check_wire({**good, "body": text}),
@@ -150,9 +178,12 @@ def _review(module, session, verify, aliases):
         projected = module.project_model_body(
             run, body=dirty, editable=(("messages", 0, "content"),), **params,
         )
-        _projected(json.loads(projected))
-        changed = _status(lambda: check(projected), module.OutboundPrivacyRefused)
-        _must(verify.changed_seen, "changed_canary_verification_unobserved")
+        body = json.loads(projected)
+        packet = module.model_packet(body=projected, **params)
+        _must(packet["body"] == body, "projected_wire_changed")
+        changed = verify.check_projection(
+            packet, lambda: run.check(packet, endpoint=endpoint), module.OutboundPrivacyRefused,
+        )
 
         def check_alias(text):
             wire = {"model": "fixture", "messages": [{"role": "user", "content": text}]}
@@ -184,9 +215,10 @@ def _qa(module, session, verify, aliases):
         check(accepted)
         raw = _status(lambda: check(dirty), module.PrivacyRefusal)
         projected = task.project(dirty)
-        _projected(projected)
-        changed = _status(lambda: check(projected), module.PrivacyRefusal)
-        _must(verify.changed_seen, "changed_canary_verification_unobserved")
+        artifact = {"surface": params["kind"], "destination": params["destination"], "payload": projected}
+        changed = verify.check_projection(
+            artifact, lambda: check(projected), module.PrivacyRefusal,
+        )
 
         foreign = _denials(aliases, lambda text: check({**good, "system_prompt": text}),
                            module.PrivacyRefusal)
