@@ -99,10 +99,61 @@ class ProjectionTests(unittest.TestCase):
                     self.assertEqual(json.dumps(packet, ensure_ascii=False), original)
                     for marker in row["markers"]:
                         self.assertNotIn(marker, encoded)
-                    if row["expected"] == "continue" and packet != {"text": "Dear Build Team,"}:
+                    if row["expected"] == "continue":
+                        self.assertEqual(report["action"], "continue")
                         self.assertEqual(clean, packet)
                     else:
                         self.assertNotEqual(clean, packet)
+
+    def test_line_opening_team_greetings_preserve_group_addressees(self):
+        for text in (
+            "Dear Build Team,",
+            "Hello, Platform Team!",
+            "Hi Operations Team, we can start now.",
+            "Status update:\r\n  Dear Release Team,",
+            "\tBonjour, Engineering Team!",
+        ):
+            packet = {"text": text}
+            with self.subTest(text=text), PrivacySession() as session:
+                self.assertEqual(session.scan(packet)["action"], "continue")
+                self.assertEqual(session.sanitize(packet), packet)
+                session.require_clean(packet)
+
+    def test_team_words_remain_sensitive_under_other_name_signals(self):
+        for packet, marker in (
+            ({"text": "Dear Casey Team,"}, "Casey Team"),
+            ({"text": "Hola, Íria Team!"}, "Íria Team"),
+            ({"text": "We wrote: Hello Support Team!"}, "Support Team"),
+            ({"text": "A note arrived from Build Team,"}, "Build Team"),
+            ({"text": "Hello Build Team?"}, "Build Team"),
+            ({"text": "Contact: Release Team,"}, "Release Team"),
+            ({"full_name": "Build Team"}, "Build Team"),
+            ({"text": "Hello, Íria Mar-Verde!"}, "Íria Mar-Verde"),
+        ):
+            with self.subTest(packet=packet), PrivacySession() as session:
+                self.assertIn("name", session.scan(packet)["categories"])
+                self.assertNotIn(marker, json.dumps(session.sanitize(packet), ensure_ascii=False))
+                with self.assertRaises(PrivacyError):
+                    session.require_clean(packet)
+
+    def test_team_greeting_keeps_independent_findings_and_denials(self):
+        text = "Dear Security Team,\nPlease reply to test@example.org. Sent by Mira Kitewell."
+        with PrivacySession() as session:
+            self.assertEqual(session.scan(text)["categories"], ["email", "name"])
+            result = session.sanitize(text)
+            self.assertIn("Dear Security Team,", result)
+            self.assertNotIn("test@example.org", result)
+            self.assertNotIn("Mira Kitewell", result)
+            with self.assertRaises(PrivacyError):
+                session.require_clean("Dear Security Team,", native_action="block")
+            with self.assertRaisesRegex(PrivacyError, "^policy_block$"):
+                session.sanitize("Dear Security Team,\nRead .env")
+
+        text = "Hi Support Team!"
+        start = text.index("Support")
+        with PrivacySession(recognizer=lambda value: (Finding("name", start, len(value) - 1),)) as session:
+            self.assertIn("name", session.scan(text)["categories"])
+            self.assertNotIn("Support Team", session.sanitize(text))
 
     def test_same_identity_across_text_structured_split_and_unicode(self):
         packet = {

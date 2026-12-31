@@ -84,7 +84,11 @@ discover, install, or contact external classifiers.
 All sensitive examples in the P1 baseline and separate challenge set are
 withheld or projected. P2 recognizes common attribution phrases such as
 "arrived from", including the documented unlabeled synthetic example.
-It conservatively projects the ambiguous "Dear Build Team," salutation.
+P2 preserves a line-opening salutation such as "Dear Build Team," when a
+recognized organizational unit is followed by `Team` and a comma or
+exclamation point. The exception applies only to the greeting heuristic.
+Explicit name fields, sender attributions, other findings in the message,
+and caller-required classifiers still receive their usual treatment.
 Rules cover these signals and the declared policy categories. Arbitrary
 unlabeled identities, identifiers spread across unrelated fields and novel
 encoding formats need native controls or an explicitly required local

@@ -29,10 +29,13 @@ _LABELED = re.compile(
     re.IGNORECASE,
 )
 _ATTRIBUTED = re.compile(
-    rf"\b(?:hello|hi|dear|hola|bonjour|salut|arrived from|sent by|written by|message from)"
-    rf",?[ \t]+({_WORD})[ \t]+({_WORD})(?=[ \t!,.?\r\n]|$)",
+    rf"\b(?:(?P<greeting>hello|hi|dear|hola|bonjour|salut)|arrived from|sent by|written by|message from)"
+    rf",?[ \t]+(?P<first>{_WORD})[ \t]+(?P<second>{_WORD})(?=[ \t!,.?\r\n]|$)",
     re.IGNORECASE,
 )
+_TEAM_UNITS = frozenset({
+    "build", "engineering", "infrastructure", "operations", "platform", "release", "security", "support", "testing",
+})
 _EMAIL = re.compile(
     r"(?<![\w\u0300-\u036f.+%-])[\w\u0300-\u036f.+%-]{1,64}@[\w.-]{1,190}\.[a-z]{2,63}\b",
     re.IGNORECASE,
@@ -124,6 +127,22 @@ def _local_findings(value: str, recognizer: Recognizer) -> list[Finding] | tuple
     raise PrivacyError("recognizer_failed")
 
 
+def _team_greeting(value: str, match: re.Match) -> bool:
+    # A line-opening salutation to a named function is evidence of a group
+    # addressee. Leave arbitrary Team surnames and sender attributions eligible.
+    if (
+        match["greeting"] is None
+        or match["first"].casefold() not in _TEAM_UNITS
+        or match["second"].casefold() != "team"
+        or value[match.end():match.end() + 1] not in (",", "!")
+    ):
+        return False
+    start = match.start()
+    while start and value[start - 1] in " \t":
+        start -= 1
+    return start == 0 or value[start - 1] in "\r\n"
+
+
 def _find_text(value: str, state: _Pass, *, code: bool) -> list[Finding]:
     found = []
     for category, pattern in _MATCHERS.items():
@@ -137,9 +156,9 @@ def _find_text(value: str, state: _Pass, *, code: bool) -> list[Finding]:
             found.extend(Finding(category, *match.span()) for match in pattern.finditer(value))
     found.extend(Finding("name", *match.span(1)) for match in _LABELED.finditer(value))
     found.extend(
-        Finding("name", match.start(1), match.end(2))
+        Finding("name", match.start("first"), match.end("second"))
         for match in _ATTRIBUTED.finditer(value)
-        if all(word[0].isupper() for word in match.groups())
+        if match["first"][0].isupper() and match["second"][0].isupper() and not _team_greeting(value, match)
     )
     found.extend(Finding("email", *match.span()) for match in _EMAIL.finditer(value))
     found.extend(Finding("restricted_path", *match.span()) for match in _RESTRICTED.finditer(value))
