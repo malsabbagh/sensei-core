@@ -277,7 +277,7 @@ def _close(reply):
             close = getattr(reply.chunks, "close", None)
             if callable(close):
                 close()
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 - Never expose cleanup errors or replace the outcome.
             pass
 
 
@@ -349,7 +349,7 @@ def _exchange(boundary, grant, host, body, as_object):
             operation, "unknown" if sent else "not_sent",
             reason if sent else "transport_before_send",
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - Preserve send certainty if a host or transport callback fails.
         return ApiOutcome(
             operation, "unknown" if sent else "not_sent",
             "transport_after_send" if sent else "transport_before_send",

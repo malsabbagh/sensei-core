@@ -10,8 +10,24 @@ from email.parser import BytesParser
 from pathlib import Path
 
 from .contract import (
-    ATTEMPTS, CHECKS, DISTRIBUTIONS, INITIAL_ATTEMPTS, LIMIT, OUTCOMES, PLATFORMS, PRODUCTS, QUALIFICATION, ROUTES,
-    EvidenceError, digest, parse, require, row_key, target_key, validate_input, validate_proof,
+    ATTEMPTS,
+    CHECKS,
+    DISTRIBUTIONS,
+    INITIAL_ATTEMPTS,
+    LIMIT,
+    OUTCOMES,
+    PLATFORMS,
+    PRODUCTS,
+    QUALIFICATION,
+    ROUTES,
+    EvidenceError,
+    digest,
+    parse,
+    require,
+    row_key,
+    target_key,
+    validate_input,
+    validate_proof,
 )
 
 WHEEL_LIMIT = 128 * 1024 * 1024
@@ -292,7 +308,7 @@ def _summary(cells, mode):
 
 def _target_report(target, cells, proof):
     product, platform, python, route = target
-    common = dict(product=product, platform=platform, python=python, route=route)
+    common = {"product": product, "platform": platform, "python": python, "route": route}
     unsupported = proof is not None and route in proof["unsupported_routes"]
     if unsupported and not any(cell["evidence"] for cell in cells):
         status = "unsupported"

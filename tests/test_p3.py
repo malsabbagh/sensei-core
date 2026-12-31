@@ -273,6 +273,8 @@ class BoundaryTests(unittest.TestCase):
         def receiver(text):
             return [Finding("name", 0, len(text))] if text == "ordinary source" else []
 
-        with PrivacySession(policy=policy, recognizer=receiver, require_recognizer=True) as second:
-            with self.assertRaisesRegex(PrivacyError, "^policy_block$"):
-                Boundary(second).receive(shared, route="recipient", attempt=1, capacity=128)
+        with (
+            PrivacySession(policy=policy, recognizer=receiver, require_recognizer=True) as second,
+            self.assertRaisesRegex(PrivacyError, "^policy_block$"),
+        ):
+            Boundary(second).receive(shared, route="recipient", attempt=1, capacity=128)

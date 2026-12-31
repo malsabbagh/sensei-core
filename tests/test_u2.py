@@ -14,8 +14,8 @@ from threading import Barrier
 from test_u1 import RATE, receipt
 
 from sensei_core.cli import Parser
-from sensei_core.usage._report import report
 from sensei_core.usage import PriceBook, UsageError, add_cli, encode_receipts
+from sensei_core.usage._report import report
 from sensei_core.usage.budget import BudgetPolicy, LedgerState, Reservations, Resources, Settlement
 
 

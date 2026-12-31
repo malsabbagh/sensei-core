@@ -196,16 +196,15 @@ def _inspect_channels(value, tools, *, inline_attachments=()):
                     key == "attachments" and child is inline_attachments
                 ):
                     raise PrivacyError("channel_unsupported")
-                if key == "tools":
-                    if (
-                        type(child) is not list or len(child) > 256
-                        or any(
-                            type(spec) is not dict or type(spec.get("name")) is not str
-                            or spec["name"] not in tools
-                            for spec in child
-                        )
-                    ):
-                        raise PrivacyError("tool_view_required")
+                if key == "tools" and (
+                    type(child) is not list or len(child) > 256
+                    or any(
+                        type(spec) is not dict or type(spec.get("name")) is not str
+                        or spec["name"] not in tools
+                        for spec in child
+                    )
+                ):
+                    raise PrivacyError("tool_view_required")
                 pending.append(child)
         elif type(item) is list:
             if visited + len(pending) + len(item) > _LIMIT:
@@ -371,7 +370,7 @@ class Boundary:
             raise PrivacyError("binding_mismatch")
         try:
             result = sink(body, files) if channel == "native" else sink(body)
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 - Discard sink error details before reporting failure.
             pass
         else:
             projected = None

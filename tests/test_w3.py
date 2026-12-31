@@ -14,7 +14,14 @@ from pathlib import Path
 from evaluation.integration import evaluate, read_document
 from evaluation.integration.__main__ import main
 from evaluation.integration.contract import (
-    DISTRIBUTIONS, PLATFORMS, PRODUCTS, PROOF_SCHEMA, QUALIFICATION, EvidenceError, canonical, digest,
+    DISTRIBUTIONS,
+    PLATFORMS,
+    PRODUCTS,
+    PROOF_SCHEMA,
+    QUALIFICATION,
+    EvidenceError,
+    canonical,
+    digest,
 )
 from evaluation.integration.fixture import observe_attempts, run_fixture
 

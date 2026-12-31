@@ -167,12 +167,12 @@ def _execute(grant, launch, digest, host, boundary, canceled):
     try:
         if canceled():
             return NativeOutcome(report("not_sent", "canceled", True))
-    except Exception:
+    except Exception:  # noqa: BLE001 - A failed cancellation callback prevents the claim.
         return NativeOutcome(report("not_sent", "cancellation_unavailable", True))
 
     try:
         retained = host.claim(grant, digest)
-    except Exception:
+    except Exception:  # noqa: BLE001 - A host claim failure may follow a durable reservation.
         return NativeOutcome(report("unknown", "claim_unconfirmed"))
     if retained is not None:
         if (
@@ -220,12 +220,12 @@ def _execute(grant, launch, digest, host, boundary, canceled):
                 result = report("acknowledged", "response_screened", True)
     except (NativeError, PrivacyError):
         result = report("unknown", "invalid_native_output", clean)
-    except Exception:
+    except Exception:  # noqa: BLE001 - An owned launch failure can leave execution uncertain.
         result = report("unknown", "execution_unconfirmed", clean)
 
     try:
         host.finish(grant, result)
-    except Exception:
+    except Exception:  # noqa: BLE001 - A failing settlement callback leaves settlement uncertain.
         return NativeOutcome(report("unknown", "settlement_unconfirmed", clean))
     if result.state != "acknowledged":
         return NativeOutcome(result)
@@ -265,7 +265,7 @@ def dispatch(grant: HostGrant, *, boundary: Boundary, host: Host, canceled=lambd
         digest = launch_digest(grant, launch)
         try:
             attested = host.admit(grant, launch)
-        except Exception:
+        except Exception:  # noqa: BLE001 - Withhold host admission errors before the claim.
             raise NativeError("admission_unavailable") from None
         if type(attested) is not Isolation or attested.launch_digest != digest or not all(
             value is True for value in (
@@ -291,7 +291,7 @@ def dispatch(grant: HostGrant, *, boundary: Boundary, host: Host, canceled=lambd
         if not claim_possible:
             return NativeOutcome(NativeReport(operation, "not_sent", str(error), True))
         return NativeOutcome(NativeReport(operation, "unknown", "execution_unconfirmed", False))
-    except Exception:
+    except Exception:  # noqa: BLE001 - Preserve claim uncertainty for unexpected boundary failures.
         if not claim_possible:
             return NativeOutcome(NativeReport(operation, "not_sent", "admission_unavailable", True))
         return NativeOutcome(NativeReport(operation, "unknown", "execution_unconfirmed", False))

@@ -298,9 +298,11 @@ class ProjectionTests(unittest.TestCase):
             {"private": "BackendCanary"},
         )
         for invalid in bad_findings:
-            with PrivacySession(recognizer=lambda _: invalid) as session:
-                with self.assertRaisesRegex(PrivacyError, "^recognizer_invalid_output$"):
-                    session.sanitize("contains Canaries")
+            with (
+                PrivacySession(recognizer=lambda _, invalid=invalid: invalid) as session,
+                self.assertRaisesRegex(PrivacyError, "^recognizer_invalid_output$"),
+            ):
+                session.sanitize("contains Canaries")
         loop = []
         loop.append(loop)
         for invalid in (
@@ -308,9 +310,12 @@ class ProjectionTests(unittest.TestCase):
             {"email_local": "demo name", "email_domain": "example.org"},
             {"number": float("nan")}, {17: "not representable"},
         ):
-            with self.subTest(kind=type(invalid).__name__), PrivacySession() as session:
-                with self.assertRaises(PrivacyError):
-                    session.sanitize(invalid)
+            with (
+                self.subTest(kind=type(invalid).__name__),
+                PrivacySession() as session,
+                self.assertRaises(PrivacyError),
+            ):
+                session.sanitize(invalid)
         require_clean({"path": "examples/action.py"})
         for invalid in ("private@example.org", "[SENSEI-MASK]", "demo/.git/info"):
             with self.assertRaisesRegex(PrivacyError, "^clean_value_required$"):

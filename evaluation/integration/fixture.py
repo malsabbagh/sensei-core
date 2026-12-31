@@ -249,7 +249,7 @@ def _case(root, product, scenario, shared_facts, privacy):
     if scenario == "narrower_scope":
         permitted.remove("gateway.py")
     expected = {name: _bytes(raw) for name, raw in source_expected.items()}
-    options = dict(scenario=scenario, privacy=privacy)
+    options = {"scenario": scenario, "privacy": privacy}
     args = (source, permitted, expected)
     fixture_original = dict(zip(LAYERS, original))
     owners = {}

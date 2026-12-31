@@ -16,9 +16,9 @@ from . import (
     _MINIMUM,
     _REFERENCE,
     _REPORT,
-    _Budget,
-    _action,
     PrivacyError,
+    _action,
+    _Budget,
     validate_policy,
 )
 
@@ -120,7 +120,7 @@ def _actions(policy):
 def _local_findings(value: str, recognizer: Recognizer) -> list[Finding] | tuple[Finding, ...]:
     try:
         result = recognizer(value)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - Discard recognizer details before reporting failure.
         pass
     else:
         return result

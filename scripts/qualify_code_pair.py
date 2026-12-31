@@ -225,7 +225,7 @@ def qualify(*, core, core_revision, code, code_revision, wheelhouse):
         with TemporaryFile() as report:
             try:
                 result = subprocess.run(args, cwd=code_src, env=env, timeout=360,
-                                        stdout=report, stderr=subprocess.DEVNULL)
+                                        stdout=report, stderr=subprocess.DEVNULL, check=False)
             except (OSError, subprocess.SubprocessError):
                 raise QualificationError("qualification_process_failed") from None
             report.seek(0)

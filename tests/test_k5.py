@@ -349,7 +349,7 @@ class PackingTests(unittest.TestCase):
         for change in ({"input_tokens": 8}, {"input_tokens": None}, {"plan_bytes": 0}):
             with self.subTest(change=change):
                 held = pack.validate(case, preview,
-                                     measure_final=lambda packet: replace(measured(packet), **change))
+                                     measure_final=lambda packet, change=change: replace(measured(packet), **change))
                 self.assertEqual((held.state, codes(held)), ("hold", {"preview_mismatch"}))
                 self.assertIsNone(held.wire)
 
