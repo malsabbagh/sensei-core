@@ -82,6 +82,7 @@ def main(argv=None) -> int:
 
     from . import config, contracts, privacy, providers, usage
     from .artifacts import cli as artifact_cli
+    from .context import packing
     from .knowledge import index
 
     contracts.add_cli(commands)
@@ -90,6 +91,7 @@ def main(argv=None) -> int:
     providers.add_cli(commands)
     usage.add_cli(commands)
     workspace.add_cli(commands)
+    packing.add_cli(commands)
     knowledge = commands.add_parser("knowledge", help="Manage bounded offline knowledge")
     operations = knowledge.add_subparsers(required=True)
     index.add_cli(operations)

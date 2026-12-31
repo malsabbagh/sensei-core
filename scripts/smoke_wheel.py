@@ -119,6 +119,19 @@ def smoke(base, output_dir=None):
     print(version)
     cli("--help")
     print(cli("doctor", "--json").strip())
+    for group, command in (
+        ("workspace", "inspect"), ("checkpoint", "verify"), ("models", "list"),
+        ("privacy", "sanitize"), ("knowledge", "inspect"), ("knowledge", "index"),
+        ("knowledge", "refresh"), ("knowledge", "export"), ("knowledge", "verify"),
+        ("context", "select"), ("context", "explain"), ("context", "validate"),
+    ):
+        cli(group, command, "--help")
+    receipts = base / "receipts.json"
+    receipts.write_text('{"version":1,"receipts":[]}', encoding="ascii")
+    for group, action in (("usage", "report"), ("budget", "status")):
+        usage = json.loads(cli(group, action, "--receipts", receipts, "--json"))
+        if usage["authority"] != "advisory" or usage["summary"]["receipts"] != 0:
+            raise RuntimeError("Receipt report disagrees with the supplied fixture")
     if os.name == "posix":
         cli("init", "--dry-run", "--root", empty / "state")
     if list(empty.iterdir()):
@@ -145,7 +158,14 @@ def offline(event, args):
 sys.addaudithook(offline)
 import sensei_core
 from sensei_core import cli, config, contracts, privacy, benchmark
+from sensei_core import artifacts, context, knowledge, providers, usage, workspace
+from sensei_core.context import packing
+from sensei_core.knowledge import index
 assert Path(sensei_core.__file__).is_relative_to(sys.prefix)
+assert workspace.doctor_workspace()["dispatch_authority"] is False
+assert artifacts.verify_snapshot(b"{}", grant={}, roots={})["status"] == "denied"
+with privacy.PrivacySession() as task:
+    assert task.sanitize({"contact": "fixture@example.org"})["contact"] != "fixture@example.org"
 assert cli.main(["doctor", "--json"]) == 0
 """,
         cwd=empty,

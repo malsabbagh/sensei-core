@@ -13,7 +13,7 @@ The SHA-256 of `fixtures/workspace-v1/MANIFEST.json` at that revision is
 
 ## Operator example
 
-Once the parent CLI registers the workspace commands, inspect the configured
+Inspect the configured
 root and the presence of the four product directories. Select a product and
 run namespace to check a manifest and see whether its status cache is present.
 

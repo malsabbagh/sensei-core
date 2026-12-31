@@ -1,7 +1,8 @@
 # Sensei Core
 
 Local Python tools for independently released Sensei products. Core has no
-runtime package dependencies, daemon, provider calls or automatic activation.
+runtime package dependencies, daemon or automatic activation. Operator
+commands are offline. Transport helpers require explicit host authorization.
 
 ## Quick start
 
@@ -42,6 +43,16 @@ See [the contributor guide](CONTRIBUTING.md) for offline development and checks.
 | [Explain a plan](docs/config.md) | `sensei-core config explain --json` | Effective restrictions, source categories and a redacted fingerprint |
 | [Compare privacy behavior](docs/privacy.md) | `python evaluation/privacy/compare.py` from source | Synthetic matches and misses, with opt-in local peers |
 | [Benchmark retrieval](docs/benchmark.md) | `python -m sensei_core.benchmark --split all` | Ten pinned histories, required evidence and expected holds. Requires local Git |
+| [Screen a request](docs/privacy-projection.md) | `sensei-core privacy scan --json` | Bounded JSON from standard input and a redacted report |
+| [Guard final outputs](docs/privacy-boundary.md) | `sensei_core.privacy.Boundary` | Final API, native and artifact projections |
+| [Extract pinned facts](docs/knowledge.md) | `sensei_core.knowledge.build_graph` | Explicit paths, source evidence and gaps |
+| [Reuse a private index](docs/index.md) | `sensei-core knowledge inspect --help` | Derived data, profile isolation and retention |
+| [Rank evidence](docs/ranking.md) | `sensei_core.context.rank_evidence` | Required evidence and permitted optional items |
+| [Pack a request](docs/packing.md) | `sensei-core context select --json` | Whole-file preview and missing obligations |
+| [Exchange knowledge](docs/snapshot.md) | `sensei-core knowledge export --help` | Independent read access, source pins and identity |
+| [Inspect a route](docs/models.md) | `sensei-core models list --help` | Declared capabilities and trusted destinations |
+| [Read usage](docs/usage.md) | `sensei-core usage report --help` | Reconciled receipts, known and unresolved costs |
+| [Check a workspace](docs/workspace.md) | `sensei-core workspace inspect --help` | Read-only workspace v1 inspection and checkpoint evidence |
 
 Core reports evidence and restrictions. Each product independently enforces
 its permissions and makes its own decisions. Keep native privacy filters
