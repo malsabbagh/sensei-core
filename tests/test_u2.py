@@ -12,7 +12,8 @@ from tempfile import TemporaryDirectory
 from threading import Barrier
 
 from sensei_core.cli import Parser
-from sensei_core.usage import UsageError, add_cli, encode_receipts
+from sensei_core.usage._report import report
+from sensei_core.usage import PriceBook, UsageError, add_cli, encode_receipts
 from sensei_core.usage.budget import BudgetPolicy, LedgerState, Reservations, Resources, Settlement
 from test_u1 import RATE, receipt
 
@@ -120,6 +121,50 @@ class BudgetTests(unittest.TestCase):
             self.assertEqual(budget.inspect().spent, actual)
             with self.assertRaisesRegex(UsageError, "^budget_exceeded$"):
                 reserve(budget, "three")
+
+    def test_no_dispatch_paths_free_capacity_and_preserve_terminal_identity(self):
+        with TemporaryDirectory() as path:
+            policy = BudgetPolicy("local", "review", "USD", REQUEST)
+            ledger = SqliteFixtureLedger(Path(path) / "budget.db", LedgerState(policy))
+            budget = Reservations(ledger, authority="review")
+            reserve(budget, "unstarted")
+            released = budget.release("unstarted")
+            self.assertEqual(released.reservation.state, "released")
+            self.assertIsNone(released.reservation.settlement)
+            self.assertFalse(budget.release("unstarted").changed)
+
+            reserve(budget, "started")
+            budget.begin_dispatch("started")
+            active = reserve(budget, "started")
+            self.assertEqual((active.reservation.state, active.changed), ("in_flight", False))
+            zero = Resources(0, 0, 0, Decimal(0))
+            proof = Settlement("dispatch-started", "original-proof", "no_dispatch", zero, "USD")
+            settled = budget.settle("started", proof)
+            self.assertEqual((settled.reservation.state, settled.reservation.settlement), ("settled", proof))
+            self.assertFalse(budget.settle("started", proof).changed)
+            snapshot = budget.inspect()
+            self.assertEqual((snapshot.held, snapshot.spent, snapshot.in_flight), (zero, zero, 0))
+            for key in ("unstarted", "started"):
+                with self.subTest(key=key), self.assertRaisesRegex(UsageError, "^reservation_state$"):
+                    reserve(budget, key)
+            self.assertTrue(reserve(budget, "new").changed)
+
+    def test_advisory_currency_comparison_separates_sources_and_unknown_currency(self):
+        measured = receipt(event="measured", request="measured-request", attempt=2, source="provider",
+                           rate_version=None, amount="0.02")
+        unattributed = receipt(event="unattributed", request="no-currency", attempt=3,
+                               source="subscription", currency=None, rate_version=None)
+        eur = receipt(event="other-currency", request="eur", attempt=4,
+                      source="unavailable", currency="EUR", rate_version=None)
+        price_book = PriceBook.from_document({"version": 1, "rates": [RATE]})
+        cost = report([receipt(), measured, unattributed, eur], price_book,
+                      limits=("USD", replace(REQUEST, cost=Decimal("0.03"))))["summary"]["comparison"]["cost"]
+        self.assertEqual({key: Decimal(value) for key, value in cost["by_source"].items()},
+                         {"measured": Decimal("0.02"), "estimate": Decimal("0.00194"), "partial": Decimal(0)})
+        self.assertEqual(Decimal(cost["observed"]), Decimal("0.02194"))
+        self.assertEqual(cost["incomplete_receipts"], 0)
+        self.assertEqual(cost["unattributed_receipts"], 1)
+        self.assertEqual(cost["status"], "unresolved")
 
     def test_every_dimension_constrains_a_reservation(self):
         with TemporaryDirectory() as path:

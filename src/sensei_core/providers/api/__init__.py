@@ -149,7 +149,10 @@ def _request(grant: HostGrant, body: bytes) -> bool:
         route.profile.mode != "api" or route.selection.mode != "api"
         or capability is None or type(route.profile.endpoint_url) is not str
         or not route.profile.endpoint_url.endswith(capability.suffix)
-        or (route.selection.reasoning is not None and not capability.reasoning)
+        or (route.selection.reasoning is not None and (
+            not capability.reasoning or route.selection.reasoning not in route.profile.reasoning
+        ))
+        or (route.selection.schemas and (route.profile.schemas is not True or not capability.json_object))
         or route.selection.tools
     ):
         raise _AdapterError("unsupported_api_profile")
@@ -171,7 +174,9 @@ def _request(grant: HostGrant, body: bytes) -> bool:
         if len(tokens) != 1:
             raise _AdapterError("output_budget_required")
         limit = data[next(iter(tokens))]
-        if data.get("reasoning_effort") != route.selection.reasoning:
+        if ("reasoning_effort" in data) != (route.selection.reasoning is not None) or (
+            data.get("reasoning_effort") != route.selection.reasoning
+        ):
             raise _AdapterError("request_reasoning_mismatch")
         if "response_format" in data and data["response_format"] != {"type": "json_object"}:
             raise _AdapterError("schema_mode_unsupported")

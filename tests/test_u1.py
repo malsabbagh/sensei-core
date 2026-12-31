@@ -96,6 +96,8 @@ class UsageTests(unittest.TestCase):
             reconcile([first, replace(first, product="qa")])
         with self.assertRaisesRegex(UsageError, "^conflicting_attempt$"):
             reconcile([first, replace(first, operation="copied-operation", event="new-event")])
+        with self.assertRaisesRegex(UsageError, "^conflicting_event$"):
+            reconcile([first, replace(first, observed_ms=first.observed_ms + 1)])
         with self.assertRaises(FrozenInstanceError):
             first.request = "rewritten"
 
@@ -113,6 +115,17 @@ class UsageTests(unittest.TestCase):
             reconcile([unknown, correction, replace(correction, event="fork")])
         with self.assertRaisesRegex(UsageError, "^cyclic_correction$"):
             reconcile([correction, replace(unknown, observed_ms=2000, corrects=correction.event)])
+
+    def test_corrections_cannot_move_between_original_attempts(self):
+        first = receipt()
+        second = receipt(event="second", request="second-request", attempt=2)
+        for key, changed in (
+            ("attempt", 2), ("request", second.request), ("model", "different-model"),
+            ("provider", "different-provider"), ("product", "qa"), ("task", "other-task"),
+            ("stage", "other-stage"), ("occurred_ms", first.occurred_ms + 1),
+        ):
+            with self.subTest(key=key), self.assertRaisesRegex(UsageError, "^conflicting_correction$"):
+                reconcile([first, second, replace(first, event="update", corrects=first.event, **{key: changed})])
 
     def test_invalid_units_money_and_identity(self):
         for fields, error in (

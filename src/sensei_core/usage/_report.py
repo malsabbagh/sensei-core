@@ -50,17 +50,21 @@ def _totals(rows, book, limits=None):
         }
         if limits is not None:
             currency, ceilings = limits
-            compatibility = (None, currency)
-            subtotal = sum(costs.get(currency, {}).values(), Decimal(0))
-            incomplete = sum(
-                row["charge"] in ("partial", "unknown", "subscription") and row["currency"] in compatibility
-                for row in unresolved
-            )
+            by_source = costs.get(currency, dict.fromkeys(("measured", "estimate", "partial"), Decimal(0)))
+            subtotal = sum(by_source.values(), Decimal(0))
+            charge_gaps = [row for row in unresolved if row["charge"] in ("partial", "unknown", "subscription")]
+            incomplete = sum(row["currency"] == currency for row in charge_gaps)
+            unattributed = sum(row["currency"] is None for row in charge_gaps)
+            cost = _compare(subtotal, incomplete, ceilings.cost, currency)
+            if unattributed and cost["status"] == "within_observations":
+                cost["status"] = "unresolved"
+            cost.update(unattributed_receipts=unattributed,
+                        by_source={key: format(amount, "f") for key, amount in by_source.items()})
             summary["comparison"] = {
                 "calls": _compare(len(rows) - unknown_outcomes, unknown_outcomes, ceilings.calls),
                 "time_ms": _compare(elapsed, missing_elapsed, ceilings.time_ms),
                 "tokens": _compare(tokens, missing_tokens, ceilings.tokens),
-                "cost": _compare(subtotal, incomplete, ceilings.cost, currency),
+                "cost": cost,
             }
         return summary
 
@@ -142,4 +146,12 @@ def human_output(result):
             )
     for name, row in summary.get("comparison", {}).items():
         lines.append(f'{name} {row["observed"]}/{row["limit"]} {row["status"]}')
+        if name == "cost":
+            sources = row["by_source"]
+            lines.append(
+                f'  {row["currency"]} observed subtotal includes measured {sources["measured"]}, '
+                f'estimated {sources["estimate"]}, partial {sources["partial"]}. '
+                f'{row["incomplete_receipts"]} incomplete in currency, '
+                f'{row["unattributed_receipts"]} without currency'
+            )
     return "\n".join(lines)

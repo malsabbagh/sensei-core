@@ -3,7 +3,7 @@ import json
 import os
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -98,6 +98,27 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(route.profile.executable, CLI_PROFILE["executable"])
         self.assertNotIn(CLI_PROFILE["executable"], json.dumps(route.explain()))
 
+    def test_trusted_policy_normalizes_origins_and_requires_exact_executable_paths(self):
+        catalog = registry(API_PROFILE, CLI_PROFILE)
+        plan = resolve(invocation=SETTINGS)
+        route = resolve_route(catalog, plan, selection(), trusted_origins=["HTTPS://FIXTURE.INVALID:443"])
+        self.assertEqual(route.profile.endpoint_origin, ORIGIN)
+        for policy in (
+            {"trusted_origins": [ORIGIN, 1]},
+            {"trusted_origins": [ORIGIN + "/path"]},
+            {"trusted_origins": [ORIGIN + "?wrong"]},
+            {"trusted_executables": [Path(CLI_PROFILE["executable"])]},
+            {"trusted_executables": ["/fictional/../fixture-runner"]},
+            {"trusted_executables": ["/fictional/./fixture-runner"]},
+        ):
+            with self.subTest(policy=policy), self.assertRaisesRegex(RouteError, "^invalid_policy$"):
+                resolve_route(catalog, plan, selection(), **policy)
+
+        inconsistent = replace(route.profile, endpoint_origin="https://unrelated.invalid")
+        with self.assertRaisesRegex(RouteError, "^invalid_endpoint$"):
+            resolve_route(Registry((inconsistent,)), plan, selection(),
+                          trusted_origins=(ORIGIN, "https://unrelated.invalid"))
+
     def test_rejects_missing_executable_and_unsafe_origins(self):
         with self.assertRaisesRegex(RouteError, "missing_executable"):
             registry({k: v for k, v in CLI_PROFILE.items() if k != "executable"})
@@ -158,3 +179,30 @@ class RouteTests(unittest.TestCase):
             self.assertEqual((code, json.loads(stderr)), (1, {"error": "target_exists"}))
             self.assertEqual(sorted(path.name for path in root.iterdir()),
                              ["registry.json", "selection.json"])
+
+
+    @unittest.skipUnless(os.name == "posix", "physical private directory edit")
+    def test_selection_preview_refuses_a_replaced_parent_directory(self):
+        with TemporaryDirectory() as temporary, patch.dict(os.environ, clear=True):
+            root = Path(temporary).resolve()
+            source = root / "registry.json"
+            source.write_text(json.dumps({"version": 1, "profiles": [API_PROFILE]}))
+            parent = root / "private"
+            parent.mkdir(mode=0o700)
+            target = parent / "selection.json"
+            command = ("models", "edit", "--registry", str(source), "--json",
+                       "--settings", json.dumps(SETTINGS), "--trust-origin", ORIGIN,
+                       "--mode", "api", "--model", "example", "--target", str(target))
+            code, stdout, stderr = invoke(*command)
+            self.assertEqual((code, stderr), (0, ""))
+            first = json.loads(stdout)["preview_id"]
+            archived = root / "previous"
+            parent.rename(archived)
+            parent.mkdir(mode=0o700)
+            code, stdout, stderr = invoke(*command, "--apply", first)
+            self.assertEqual((code, stdout, json.loads(stderr)), (1, "", {"error": "preview_mismatch"}))
+            self.assertFalse(target.exists())
+            self.assertFalse((archived / target.name).exists())
+            code, stdout, stderr = invoke(*command)
+            self.assertEqual((code, stderr), (0, ""))
+            self.assertNotEqual(json.loads(stdout)["preview_id"], first)

@@ -94,6 +94,30 @@ def _origin(url):
     return f"{parts.scheme}://{host}{suffix}"
 
 
+def _executable(value):
+    value = _literal(value, 4096)
+    path = PurePath(value)
+    if not path.is_absolute() or not path.name or ".." in path.parts or str(path) != value:
+        raise RouteError("invalid_executable")
+    return value
+
+
+def _trusted_policies(origins, executables):
+    if not all(isinstance(values, (tuple, frozenset, list, set)) for values in (origins, executables)):
+        raise RouteError("invalid_policy")
+    try:
+        normalized = set()
+        for value in origins:
+            value = _literal(value, 2048)
+            scheme, separator, authority = value.partition("://")
+            if not separator or "/" in authority:
+                raise RouteError("invalid_endpoint")
+            normalized.add(_origin(scheme.lower() + separator + authority))
+        return frozenset(normalized), frozenset(_executable(value) for value in executables)
+    except RouteError:
+        raise RouteError("invalid_policy") from None
+
+
 @dataclass(frozen=True, repr=False)
 class Profile:
     provider: str
@@ -152,10 +176,7 @@ def _profile(data):
             raise RouteError("invalid_mode")
         if "executable" not in data:
             raise RouteError("missing_executable")
-        executable = _literal(data["executable"], 4096)
-        path = PurePath(executable)
-        if not path.is_absolute() or not path.name or ".." in path.parts:
-            raise RouteError("invalid_executable")
+        executable = _executable(data["executable"])
     else:
         raise RouteError("invalid_mode")
     return Profile(
@@ -252,10 +273,7 @@ def resolve_route(
     """Pin a route under the host's existing restrictions without authorizing it."""
     if selection_source not in ("invocation", "profile", "native"):
         raise RouteError("invalid_source")
-    if not isinstance(trusted_origins, (tuple, frozenset, list, set)) or not isinstance(
-        trusted_executables, (tuple, frozenset, list, set)
-    ):
-        raise RouteError("invalid_policy")
+    trusted_origins, trusted_executables = _trusted_policies(trusted_origins, trusted_executables)
     selection = Selection.from_document(selection.to_document())
     if plan.provider is None:
         raise RouteError("missing_provider")
@@ -267,8 +285,12 @@ def resolve_route(
     profile = next((item for item in registry.profiles if item.key == key), None)
     if profile is None:
         raise RouteError("unknown_profile")
-    if profile.mode == "api" and profile.endpoint_origin not in trusted_origins:
-        raise RouteError("untrusted_origin")
+    if profile.mode == "api":
+        origin = _origin(profile.endpoint_url)
+        if profile.endpoint_origin != origin:
+            raise RouteError("invalid_endpoint")
+        if origin not in trusted_origins:
+            raise RouteError("untrusted_origin")
     if profile.mode == "cli" and profile.executable not in trusted_executables:
         raise RouteError("untrusted_executable")
     if profile.requires_network and not plan.allow_network:

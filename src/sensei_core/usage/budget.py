@@ -172,6 +172,7 @@ class Reservations:
     def reserve(
         self, key: str, *, dispatch: str, product: str, requested: Resources, currency: str,
     ) -> Admission:
+        """Replay only a matching reserved or in-flight identity."""
         key, dispatch, product = _identity(key), _identity(dispatch), _identity(product)
         _currency(currency)
         if type(requested) is not Resources or requested.calls == 0:
@@ -186,6 +187,8 @@ class Reservations:
                     existing.dispatch, existing.product, existing.requested,
                 ):
                     raise UsageError("reservation_conflict")
+                if existing.state not in ("reserved", "in_flight"):
+                    raise UsageError("reservation_state")
                 return state, Admission(existing, False)
             if any(row.dispatch == dispatch for row in state.reservations):
                 raise UsageError("dispatch_conflict")

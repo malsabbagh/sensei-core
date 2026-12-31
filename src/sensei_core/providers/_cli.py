@@ -55,16 +55,25 @@ def _selection_file(target, route, apply):
             else:
                 raise RouteError("target_exists")
 
-            binding = asdict(route)
-            del binding["credential_ref"]
-            preview = hashlib.sha256(
-                json.dumps([str(path), binding], sort_keys=True).encode()
-            ).hexdigest()
+            try:
+                selection = (json.dumps(route.selection.to_document(), sort_keys=True, allow_nan=False)
+                             + "\n").encode("utf-8")
+                route_binding = asdict(route)
+                del route_binding["credential_ref"]
+                binding = {
+                    "version": 1, "target": str(path), "route": route_binding,
+                    "directory": [info.st_dev, info.st_ino, info.st_uid, info.st_mode, info.st_ctime_ns],
+                    "selection_sha256": hashlib.sha256(selection).hexdigest(),
+                }
+                encoded = json.dumps(binding, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            except (TypeError, ValueError):
+                raise RouteError("invalid_preview_binding") from None
+            preview = hashlib.sha256(encoded).hexdigest()
             if apply is None:
                 return {"status": "preview", "preview_id": preview, "route": route.explain()}
             if apply != preview:
                 raise RouteError("preview_mismatch")
-            _publish(directory, path.name, route.selection.to_document())
+            _publish(directory, path.name, selection)
             return {"status": "created", "route": route.explain()}
         finally:
             os.close(directory)
@@ -78,9 +87,8 @@ def _publish(directory, target, selection):
         temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory,
     )
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump(selection, stream, sort_keys=True)
-            stream.write("\n")
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(selection)
             stream.flush()
             os.fsync(stream.fileno())
         os.link(temporary, target, src_dir_fd=directory, dst_dir_fd=directory)

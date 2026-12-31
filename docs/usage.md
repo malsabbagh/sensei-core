@@ -101,7 +101,9 @@ for receipt in reconcile(receipts):
 ```
 
 Exact replay leaves totals unchanged. Different contents under the same
-operation and event cause reconciliation to fail. Reusing a provider request
+operation and event cause reconciliation to fail, even if only the
+observation timestamp differs. Record a later observation with a new event
+and a predecessor reference. Reusing a provider request
 or an operation, stage and attempt across root events also causes refusal.
 A correction uses a new event and a `corrects` reference to its predecessor
 event in the same operation. Include the whole chain in an export. Each
@@ -145,10 +147,14 @@ synthetic set of operator-supplied advisory ceilings saved as `limits.json`.
 {"version":1,"calls":2,"time_ms":500,"tokens":1000,"cost":"0.001","currency":"USD"}
 ```
 
-Currency subtotals separate measured, estimated and partial money. Advisory
-comparisons use exact decimal amounts for the selected currency and mark
-unknown outcomes, token counts, durations or applicable charges as unresolved
-when they may affect the result. A report file carries no budget authority.
+Currency subtotals separate measured, estimated and partial money. The
+advisory cost comparison includes all three exact decimal components of
+the selected currency in its observed subtotal and exposes them in
+`by_source`. An above-limit subtotal may therefore include estimates or
+partial prices. The comparison counts incomplete charges by their known
+currency. Charges with no currency are reported separately as
+`unattributed_receipts` and keep the comparison unresolved when its subtotal
+does not already exceed the limit. A report file carries no budget authority.
 
 ## Host-owned reservations
 
@@ -166,15 +172,19 @@ store for a shared budget.
 Call `reserve` with an idempotency key, the original host dispatch identity,
 the reporting product, bounded `Resources` and the policy currency. All four
 ceilings apply to held plus spent resources. A reservation must cover at
-least one call. Reuse the original key on retries of the reserve operation.
-Distinct paid retry dispatches need distinct keys and reservations. Call
+least one call. Replaying a matching reserve returns the original active
+reserved or in-flight state with `changed=False`. Released and settled keys
+are terminal. Distinct paid retry dispatches need distinct keys and
+reservations. Call
 `begin_dispatch` immediately before the product may send. Only the committed
 transition with `changed=True` permits the product to proceed under its
 own authorization. An already in-flight reservation after a crash or retry
 requires reconciliation with the original dispatch. Pending reservations
-can be released before dispatch. After the transition, settle only from
-authoritative evidence of actual measured resources, including an explicit
-confirmed no-dispatch settlement if the host can establish it. Timeouts and
+can be released before dispatch. Release records that dispatch never began.
+An in-flight reservation instead needs authoritative settlement evidence,
+including explicit no-dispatch evidence if the host can establish it.
+Both paths free held capacity without recording spend. No-dispatch
+settlement retains the host evidence on the original attempt. Timeouts and
 unresolved amounts leave the reservation held. The product enforces its
 runtime limits as well as reserving the expected maximum.
 
