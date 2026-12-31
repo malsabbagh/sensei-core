@@ -121,6 +121,29 @@ class RankingTests(unittest.TestCase):
             self.assertEqual(row["distractors"], (1, 0))
         self.assertEqual(comparisons["missing"]["recall"], (0.5, 0.5))
 
+    def test_rank_budget_rejects_missing_or_unbounded_fields(self):
+        inputs = {"entry.py": b"def run(): return 1\n"}
+        with TemporaryDirectory(prefix="sensei-k4-") as name:
+            root = Path(name) / "repo"
+            graph = _graph(root, _create(root, inputs), inputs)
+        item, = tuple(Candidate.from_file(file) for file in graph.files)
+        args = {
+            "role": "implementation", "task": "Change entry.py", "graph": graph,
+            "candidates": (item,), "policy": RankPolicy(frozenset({item.id})), "mandatory_ids": (),
+        }
+        self.assertEqual(rank_evidence(budget=RankBudget(), **args).ordered_ids, (item.id,))
+
+        unbounded = RankBudget()
+        vars(unbounded)["future_limit"] = 1
+        missing = RankBudget()
+        del vars(missing)["max_visits"]
+        for invalid in (unbounded, missing):
+            with (
+                self.subTest(fields=sorted(vars(invalid))),
+                self.assertRaisesRegex(ValueError, "^invalid_rank_budget$"),
+            ):
+                rank_evidence(budget=invalid, **args)
+
     def test_scope_provenance_required_and_dynamic_gaps(self):
         inputs = {
             "api.py": b"from peer import emit\ndef run(): return emit()\n",
