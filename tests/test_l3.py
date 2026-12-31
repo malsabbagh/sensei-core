@@ -77,6 +77,8 @@ observation = {
     "selected": (root / "selected.txt").read_text(),
 }
 text = json.dumps(observation)
+if mode == "privacy-refusal":
+    text = "Synthetic result references .ssh/config"
 if "exec" in args:
     assert args[:5] == ["--no-daemon", "--ask-for-approval", "never", "exec", "--json"]
     rows = [
@@ -347,6 +349,31 @@ class NativeTests(unittest.TestCase):
                     self.assertTrue(first.report.cleanup_verified)
                     self.assertEqual(host.runs, 1)
                     self.assertIsNone(replay.response)
+
+    def test_response_privacy_refusal_preserves_verified_hold_on_replay(self):
+        with PrivacySession() as session:
+            boundary = Boundary(session, native_routes=("fixture",))
+            grant, host = self.grant(boundary, scenario="privacy-refusal")
+            with patch.object(
+                Boundary, "receive", autospec=True, side_effect=Boundary.receive,
+            ) as receive:
+                first = dispatch(grant, boundary=boundary, host=host)
+                replay = dispatch(grant, boundary=boundary, host=host)
+            receive.assert_called_once_with(
+                boundary, {"text": "Synthetic result references .ssh/config"},
+                route=grant.route_alias, attempt=grant.attempt, capacity=grant.max_response_bytes,
+            )
+
+        self.assertEqual(first.report.reason, "invalid_native_output")
+        self.assertEqual(replay.report.reason, "retained_outcome")
+        for outcome in (first, replay):
+            self.assertEqual(outcome.report.state, "unknown")
+            self.assertTrue(outcome.report.cleanup_verified)
+            self.assertEqual(outcome.to_dict()["action"], "reconcile_original")
+            self.assertIsNone(outcome.response)
+            self.assertIsNone(outcome.usage)
+        self.assertFalse(host.workspace.exists())
+        self.assertEqual(host.runs, 1)
 
     def test_cancellation_stops_owned_child_and_late_acknowledgement_stays_unknown(self):
         for scenario in ("wait", "late", "timeout"):
