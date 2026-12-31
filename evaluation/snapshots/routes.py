@@ -377,9 +377,10 @@ def _review_claim(core, directory):
     )
     adapted.record(observation, output_bytes=12)
     receipt = usage_receipt(observation, task=task, request=request_id, attempt=1, stage=_STAGE,
-                            provider=core.provider)
+                            provider=core.provider, grant_binding=grant.binding)
     _check(
-        journal.observe(grant) == ("response_received", receipt.to_json())
+        receipt.identity == ("review", grant.binding)
+        and journal.observe(grant) == ("response_received", receipt.to_json())
         and reconcile_dispatch_usage([receipt, receipt]) == (receipt,),
         "review_receipt_reconciliation_mismatch",
     )
