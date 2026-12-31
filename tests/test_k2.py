@@ -17,6 +17,7 @@ from unittest.mock import patch
 from test_k1 import _create
 
 from sensei_core.knowledge import _index_store as store
+from sensei_core.knowledge import build_graph
 from sensei_core.knowledge.index import Grant, IndexError, add_cli, index, inspect, prune
 
 SOURCES = {
@@ -76,6 +77,14 @@ class IndexTests(IndexFixture):
         self.assertNotIn(b"discard-this-source-literal", path.read_bytes())
         self.assertNotIn(os.fsencode(self.root), path.read_bytes())
 
+    def test_conflicting_cache_options_refuse_before_authorization(self):
+        with (
+            patch("sensei_core.knowledge.index._authorize") as authorize,
+            self.assertRaisesRegex(IndexError, "^conflicting_cache_options$"),
+        ):
+            self.call(no_cache=True, rebuild=True)
+        authorize.assert_not_called()
+
     def test_separate_trust_scope_policy_and_repository(self):
         self.assertEqual(self.call().report["status"], "stored")
         for grant in (
@@ -109,11 +118,14 @@ class IndexTests(IndexFixture):
         # A synthetic token-shaped identifier survives AST extraction.
         symbol = "ghp_" + "x" * 24
         commit, tree = _create(path, {"sample.py": f"def {symbol}(): pass\n".encode()})
-        result = index(
-            path, commit=commit, tree=tree,
-            grant=replace(self.grant, paths=("sample.py",)), cache_parent=self.parent,
-        )
-        self.assertEqual(result.report["reason"], "privacy_refused")
+        with patch("sensei_core.knowledge.index.build_graph", wraps=build_graph) as build:
+            result = index(
+                path, commit=commit, tree=tree,
+                grant=replace(self.grant, paths=("sample.py",)), cache_parent=self.parent,
+            )
+        build.assert_called_once()
+        self.assertEqual((result.report["status"], result.report["reason"]),
+                         ("refused", "privacy_refused"))
         self.assertNotIn(symbol, json.dumps(result.report))
         self.assertFalse(list(self.parent.glob(f"{store._DIRECTORY}/*/*")))
 
@@ -122,22 +134,22 @@ class IndexTests(IndexFixture):
         path = self.entry()
         previous = path.read_bytes()
         waiting, release = Event(), Event()
-        screen = store.publish
+        staged = path.with_name(store._PENDING)
 
-        def pause(*args, **kwargs):
+        def interrupt(*_args, **_kwargs):
             waiting.set()
             if not release.wait(5):
                 raise AssertionError("writer did not receive release")
-            return screen(*args, **kwargs)
+            raise OSError("interrupted synthetic write")
 
         with (
             ThreadPoolExecutor(max_workers=1) as pool,
-            patch.object(store, "publish", side_effect=pause),
-            patch.object(store.os, "replace", side_effect=OSError("interrupted synthetic write")),
+            patch.object(store.os, "replace", side_effect=interrupt),
         ):
             pending = pool.submit(self.call, rebuild=True)
             try:
                 self.assertTrue(waiting.wait(5))
+                self.assertEqual(staged.stat().st_nlink, 1)
                 self.assertEqual(self.call(inspect)["reason"], "cache_busy")
                 duplicate = self.call()
                 self.assertEqual(duplicate.report["reason"], "cache_busy")
@@ -150,7 +162,9 @@ class IndexTests(IndexFixture):
                 release.set()
             self.assertEqual(pending.result(timeout=5).report["reason"], "cache_unavailable")
         self.assertEqual(previous, path.read_bytes())
-        self.assertFalse(path.with_name(store._PENDING).exists())
+        self.assertFalse(staged.exists())
+        self.assertEqual(list(path.parent.iterdir()), [path])
+        self.assertEqual(path.stat().st_nlink, 1)
         self.assertEqual(self.call().graph, initial.graph)
 
     def test_unsafe_paths_and_read_only_storage_fall_back(self):

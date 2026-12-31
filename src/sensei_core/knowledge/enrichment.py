@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from hashlib import sha256
 
@@ -342,14 +342,13 @@ def validate_annotation(plan: Preview, source: dict) -> Draft:
     if not any(expected[key]["role"] == "target" for key in cited):
         raise EnrichmentError("citation_unverified")
     relation = source["relationship"]
-    if relation is not None:
-        if (
-            not _fields(relation, {"kind", "target"})
-            or relation["kind"] not in ("supports", "relates_to", "contrasts_with")
-            or type(relation["target"]) is not str or relation["target"] not in cited
-            or expected[relation["target"]]["role"] != "dependency"
-        ):
-            raise EnrichmentError("citation_unverified")
+    if relation is not None and (
+        not _fields(relation, {"kind", "target"})
+        or relation["kind"] not in ("supports", "relates_to", "contrasts_with")
+        or type(relation["target"]) is not str or relation["target"] not in cited
+        or expected[relation["target"]]["role"] != "dependency"
+    ):
+        raise EnrichmentError("citation_unverified")
     _clean(source, json.loads(plan._policy))
     body = canonical(source)
     return Draft(_digest(body), body)
@@ -409,7 +408,13 @@ def invoke_enrichment(
     if not held.changed or held.reservation.state != "reserved":
         raise EnrichmentError("enrichment_dispatch_hold")
     budget_host = _BudgetHost(host, reservations, reservation)
-    result = submit(boundary, route=config.route, packet=packet, grant=grant, host=budget_host)
+    try:
+        result = submit(boundary, route=config.route, packet=packet, grant=grant, host=budget_host)
+    except Exception:  # noqa: BLE001 - Report a fixed reason for unexpected host errors.
+        # Atomic release only succeeds before begin_dispatch has committed.
+        with suppress(Exception):
+            reservations.release(reservation)
+        raise EnrichmentError("enrichment_dispatch_unconfirmed") from None
     if result.state == "not_sent":
         try:
             reservations.release(reservation)

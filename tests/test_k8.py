@@ -61,6 +61,12 @@ class SemanticExperimentTests(unittest.TestCase):
         self.assertEqual(same["vector_bytes"], original["vector_bytes"])
         narrowed = {**args, "path_grant": frozenset({"public.py", "contract.md"}), "authorization": "narrow"}
         seen.clear()
+        other = evaluate_case(**{**narrowed, "repository": "another"}, tick=0)
+        self.assertEqual(other["cache_misses"], 1)
+        self.assertNotIn(source["peer.py"], seen)
+        self.assertNotIn("peer.py", json.dumps(other))
+        self.assertEqual(evaluate_case(**args, tick=0)["cache_misses"], 0)
+        seen.clear()
         ranked = evaluate_case(**narrowed, tick=1)
         self.assertNotIn(source["peer.py"], seen)
         self.assertNotIn("peer.py", json.dumps(ranked))
@@ -76,6 +82,28 @@ class SemanticExperimentTests(unittest.TestCase):
         self.assertNotEqual(revision["snapshot"], ranked["snapshot"])
         self.assertEqual(revision["cache_misses"], 1)
         self.assertEqual(revision["vector_bytes"], 7)
+
+    def test_invalid_encoder_records_never_enter_cache(self):
+        source = {"public.py": "def f(): return 1\n", "contract.md": "Keep the contract.\n"}
+        with TemporaryDirectory(prefix="sensei-k8-test-") as name:
+            root = Path(name) / "repo"
+            pins = _create(root, {path: value.encode() for path, value in source.items()})
+            graph = _graph(root, pins, source)
+        for invalid in (
+            {}, {"coordinates": [0, 1]}, {"coordinates": [True, 0, 0]},
+            {"coordinates": [float("nan"), 0, 0]}, {"coordinates": [2048, 0, 0]},
+        ):
+            with self.subTest(response=invalid):
+                args = {
+                    "graph": graph, "repository": "sample", "authorization": "test",
+                    "path_grant": frozenset(source), "source": source, "task": "Fix public.py.",
+                    "mandatory": ("contract.md",), "count": 2, "budget": 300,
+                    "cache": VectorIndex(), "tick": 0,
+                }
+                with self.assertRaises(ValueError):
+                    evaluate_case(**args, encoder=lambda _, response=invalid: response)
+                valid = evaluate_case(**args, encoder=lambda _: {"coordinates": [1, 0, 0]})
+                self.assertEqual(valid["cache_misses"], 1)
 
     def test_privacy_boundary_filters_query_and_corpus_before_encoder(self):
         source = {

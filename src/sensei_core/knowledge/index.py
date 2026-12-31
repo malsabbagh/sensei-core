@@ -288,6 +288,8 @@ def index(
     module_roots=(".", "src"), documents=(), policy=None, no_cache=False, rebuild=False,
 ):
     """Build or load a derived graph after validating the host's current grant."""
+    if no_cache and rebuild:
+        raise IndexError("conflicting_cache_options")
     request = _authorize(repository, commit, tree, grant, limits, module_roots, documents, policy)
     return _index(
         request, cache_parent=cache_parent, workspace_root=workspace_root, policy=policy,
@@ -296,8 +298,6 @@ def index(
 
 
 def _index(request, *, cache_parent, workspace_root, policy, no_cache, rebuild=False):
-    if no_cache and rebuild:
-        raise IndexError("conflicting_cache_options")
     if no_cache:
         syntax = _Syntax({})
         graph = _build(request, syntax)
@@ -322,13 +322,16 @@ def _index(request, *, cache_parent, workspace_root, policy, no_cache, rebuild=F
                     ))
             syntax = _Syntax(records["syntax"])
             graph = _build(request, syntax)
-            size = _persist(fd, request, graph, syntax, records["snapshots"], policy)
+            try:
+                size = _persist(fd, request, graph, syntax, records["snapshots"], policy)
+            except privacy.PrivacyError:
+                return IndexResult(graph, _report(
+                    graph, "refused", "privacy_refused", **syntax.counters(),
+                ))
             _, _, published = store.read(fd, schema=_SCHEMA, key=request.identity)
             return IndexResult(graph, _report(
                 graph, "stored", reason, size, published, **syntax.counters(),
             ))
-    except privacy.PrivacyError:
-        reason = "privacy_refused"
     except store.CacheMiss as exc:
         reason = str(exc)
     if graph is None:

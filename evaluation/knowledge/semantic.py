@@ -87,7 +87,10 @@ def _local_call(boundary, channel, packet, adapter, *, privacy_policy):
 
 def _embedded(boundary, encoder, text, *, privacy_policy):
     outcome = _local_call(boundary, "embedding", {"text": text}, encoder, privacy_policy=privacy_policy)
-    return _vector(json.loads(outcome.response.body)["coordinates"])
+    value = json.loads(outcome.response.body)
+    if type(value) is not dict or value.keys() != {"coordinates"}:
+        raise ValueError("invalid_synthetic_vector")
+    return _vector(value["coordinates"])
 
 
 def _pinned_sources(graph, path_grant, source, privacy_policy):
