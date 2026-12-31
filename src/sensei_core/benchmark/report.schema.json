@@ -3,9 +3,10 @@
   "title": "Sensei Core offline retrieval benchmark v1",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "passed", "cases"],
+  "required": ["version", "corpus_digest", "passed", "cases"],
   "properties": {
     "version": {"const": 1},
+    "corpus_digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
     "passed": {"type": "boolean"},
     "cases": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/case"}}
   },

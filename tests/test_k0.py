@@ -9,7 +9,7 @@ from importlib.resources import files
 from pathlib import Path
 from unittest.mock import patch
 
-from sensei_core.benchmark import full_scope, run, stable
+from sensei_core.benchmark import Selection, full_scope, run, stable
 from sensei_core.benchmark.histories import _git, build_history
 
 
@@ -29,6 +29,7 @@ class Benchmark(unittest.TestCase):
         self.assertTrue(self.report["passed"])
         self.assertEqual(stable(self.report), stable(run(split="all")))
         self.assertEqual(len(self.requests), 10)
+        self.assertRegex(self.report["corpus_digest"], r"^[a-f0-9]{64}$")
         self.assertEqual(len({row["tree"] for row in self.rows.values()}), 10)
         self.assertEqual({r["split"] for r in self.rows.values()}, {"tuning", "evaluation"})
         self.assertEqual(len({r["role"] for r in self.rows.values()}), 4)
@@ -114,6 +115,60 @@ class Benchmark(unittest.TestCase):
                 self.assertLess(feed["mandatory_recall"], 1)
             elif report["passed"]:
                 self.assertEqual(feed["optional_precision"], 1)
+
+    def test_manifest_changes_fail_before_selection(self):
+        root = files("sensei_core.benchmark")
+        for filename, case, field, value in (
+            ("tasks.json", "feed", "scope", ["feed.py"]),
+            ("tasks.json", "rounding", "task", "canary"),
+            ("oracles.json", "imports", "decision", "hold"),
+            ("oracles.json", "feed", "required", [["feed.py"]]),
+        ):
+            data = {
+                name: json.loads(root.joinpath(name).read_bytes())
+                for name in ("tasks.json", "oracles.json")
+            }
+            data[filename][case][field] = value
+            with (
+                self.subTest(field=field),
+                patch("sensei_core.benchmark._resource", side_effect=data.__getitem__),
+                self.assertRaisesRegex(ValueError, "corpus identity mismatch"),
+            ):
+                run(lambda _: self.fail("unverified manifest reached selector"))
+
+    def test_malformed_answers_fail_without_echo_or_interrupted_scoring(self):
+        malformed = iter(
+            (
+                lambda _: None,
+                lambda answer: replace(answer, ids=dict.fromkeys(answer.ids, "canary")),
+                lambda _: Selection((["canary"],), "allow"),
+                lambda _: Selection(("canary",), ["canary"]),
+                lambda _: Selection((), "hold", {"canary": 1}),
+            )
+        )
+
+        def select(request):
+            answer = full_scope(request)
+            change = next(malformed, None)
+            return change(answer) if change else answer
+
+        report = run(select, split="all")
+        self.assertFalse(report["passed"])
+        self.assertNotIn("canary", json.dumps(report))
+        self.assertEqual(len(report["cases"]), 10)
+        for row in report["cases"][:5]:
+            self.assertFalse(row["passed"])
+            self.assertEqual((row["decision"], row["reason"]), ("invalid", "mismatch"))
+        self.assertTrue(all(row["passed"] for row in report["cases"][5:]))
+
+    def test_duplicate_ids_cannot_pass_despite_full_coverage(self):
+        def duplicate(request):
+            answer = full_scope(request)
+            return replace(answer, ids=answer.ids + answer.ids[:1])
+
+        report = run(duplicate, split="tuning")
+        self.assertTrue(all(not row["passed"] for row in report["cases"]))
+        self.assertTrue(all(row["mandatory_recall"] == 1 for row in report["cases"]))
 
     def test_negative_controls(self):
         for control in ("always-hold", "unauthorized", "incomplete"):

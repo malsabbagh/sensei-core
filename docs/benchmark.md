@@ -14,6 +14,13 @@ Each invocation builds fresh, bare two-commit repositories in a temporary
 directory. Fixed source bytes, paths, author, time, object format and parent
 order reproduce the committed tip and tree IDs. Git ignores global configuration,
 templates and inherited repository overrides. An identity mismatch stops the run.
+The runner verifies the complete task manifest and scoring key before it
+passes any input to a selector. The report and replay command publish the
+same `corpus_digest`. It is SHA-256 over a JSON object containing `tasks` and
+`oracles`, each the parsed contents of the corresponding file, serialized as
+compact UTF-8 with recursively sorted keys and literal Unicode. A change
+to either input requires reviewing the new digest alongside the new fixtures.
+Cases run in name order. Compare results only for matching corpora and splits.
 Temporary repositories are removed on exit. To disable the experiment, stop
 invoking the module. No provider, product configuration or workspace changes.
 
@@ -55,8 +62,12 @@ cannot be selected. Commit identity and scope digests convey no permission.
 
 A trusted, offline Python callback receives an immutable `Request` with its
 task, profile, role, commit, tree, byte limit and permitted (path, text) pairs.
-Return a `Selection` with whole-file IDs, decision and optional reason. This
-interface separates inputs from answer keys within the runner. A callback runs
+Return a `Selection` with a tuple of whole-file ID strings, a decision string
+and an optional reason string. Malformed results fail their row with
+`invalid` and `mismatch`, receive no retrieval credit and let the next case
+run. Duplicate IDs also fail the row even if all mandatory evidence is present.
+Exceptions raised inside callback code still abort the run. The request
+keeps the scoring key separate from selector inputs. A callback runs
 in the same process, so run only trusted code. For example, compare the
 baseline with a selector that omits the logging near-match.
 

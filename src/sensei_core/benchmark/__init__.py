@@ -12,6 +12,9 @@ from tempfile import TemporaryDirectory
 
 from .histories import build_history
 
+# Changes to the split, scope, tasks or scoring key require an explicit corpus update.
+CORPUS_DIGEST = "1cd01f15967c3c50d58d9139a8a5f1efcc5bd2632e0e6d88be9101e90e6d7a6d"
+
 
 @dataclass(frozen=True)
 class Request:
@@ -37,6 +40,15 @@ def _resource(name):
 
 def _encode(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+
+
+def _corpus():
+    tasks = _resource("tasks.json")
+    oracles = _resource("oracles.json")
+    identity = sha256(_encode({"tasks": tasks, "oracles": oracles})).hexdigest()
+    if identity != CORPUS_DIGEST:
+        raise ValueError("corpus identity mismatch")
+    return tasks, oracles
 
 
 def _request(root, name, spec):
@@ -98,6 +110,16 @@ def full_scope(request: Request) -> Selection:
 
 
 def _score(request, result, oracle):
+    # Dataclass annotations alone cannot prevent a mapping from passing as a
+    # list of IDs. Never format arbitrary callback values into the report.
+    if not (
+        type(result) is Selection
+        and type(result.ids) is tuple
+        and all(type(key) is str for key in result.ids)
+        and type(result.decision) is str
+        and (result.reason is None or type(result.reason) is str)
+    ):
+        result = Selection((), "invalid", "mismatch")
     source = dict(request.candidates)
     scope = set(source)
     chosen = set(result.ids)
@@ -155,11 +177,10 @@ def run(selector: Callable[[Request], Selection] = full_scope, *, split="evaluat
     """Evaluate a trusted local selector. Only allowlisted sources enter its request."""
     if split not in ("all", "evaluation", "tuning"):
         raise ValueError("invalid split")
-    tasks = _resource("tasks.json")
-    oracles = _resource("oracles.json")
+    tasks, oracles = _corpus()
     rows = []
     with TemporaryDirectory(prefix="sensei-k0-") as root:
-        for name, spec in tasks.items():
+        for name, spec in sorted(tasks.items()):
             if split not in ("all", spec["split"]):
                 continue
             request = _request(Path(root), name, spec)
@@ -192,7 +213,12 @@ def run(selector: Callable[[Request], Selection] = full_scope, *, split="evaluat
             )
     if not rows:
         raise ValueError("empty fixture split")
-    return {"version": 1, "passed": all(row["passed"] for row in rows), "cases": rows}
+    return {
+        "version": 1,
+        "corpus_digest": CORPUS_DIGEST,
+        "passed": all(row["passed"] for row in rows),
+        "cases": rows,
+    }
 
 
 def stable(report):
