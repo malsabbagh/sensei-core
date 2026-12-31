@@ -73,9 +73,11 @@ def main(argv=None) -> int:
     )
     init.set_defaults(handler=_init)
 
-    from . import config, contracts
+    from . import config, contracts, privacy, providers
 
     contracts.add_cli(commands)
     config.add_cli(commands)
+    privacy.add_cli(commands)
+    providers.add_cli(commands)
     args = parser.parse_args(argv)
     return args.handler(args)
