@@ -212,6 +212,44 @@ class SharedScenarioAndComposeTests(unittest.TestCase):
         self.assertEqual(len(reg_report["measured_regressions"]), 1)
         self.assertEqual(reg_report["measured_regressions"][0]["regressions"], ["wall_ms"])
 
+        # Adverse 4: end-to-end compose_main rejects diverging per-product candidate digests (exit 2).
+        import contextlib
+        import io
+
+        mismatch_rows = json.loads(row_files["qa-sensei"].read_text(encoding="utf-8"))
+        mismatch_rows[0]["inputs"]["candidate"] = "e" * 64
+        for mode in ("standalone", "integrated"):
+            mismatch_rows[0][mode]["input_digest"] = digest(mismatch_rows[0]["inputs"])
+        mismatch_rows_path = self.base / "qa-mismatch-rows.json"
+        mismatch_rows_path.write_bytes(canonical(mismatch_rows) + b"\n")
+        mismatch_argv = [
+            f"qa-sensei={mismatch_rows_path}" if x == f"qa-sensei={row_files['qa-sensei']}" else x
+            for x in argv
+        ]
+        stderr_buf = io.StringIO()
+        with contextlib.redirect_stderr(stderr_buf):
+            self.assertEqual(compose_main(mismatch_argv), 2)
+        self.assertEqual(
+            json.loads(stderr_buf.getvalue()),
+            {"status": "invalid", "reason": "cross_product_candidate_mismatch"},
+        )
+
+        # Adverse 5: end-to-end compose_main rejects omitted scenario from one product (exit 2).
+        omitted_rows = json.loads(row_files["review-sensei"].read_text(encoding="utf-8"))[:-1]
+        omitted_rows_path = self.base / "review-omitted-rows.json"
+        omitted_rows_path.write_bytes(canonical(omitted_rows) + b"\n")
+        omitted_argv = [
+            f"review-sensei={omitted_rows_path}" if x == f"review-sensei={row_files['review-sensei']}" else x
+            for x in argv
+        ]
+        stderr_buf2 = io.StringIO()
+        with contextlib.redirect_stderr(stderr_buf2):
+            self.assertEqual(compose_main(omitted_argv), 2)
+        self.assertEqual(
+            json.loads(stderr_buf2.getvalue()),
+            {"status": "invalid", "reason": "cross_product_provenance_incomplete"},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

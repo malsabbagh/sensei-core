@@ -33,18 +33,26 @@ def _parse_kv(items, allowed):
     return result
 
 
-def verify_shared_provenance(document):
+def verify_shared_provenance(document, *, required_products=PRODUCTS):
     """Verify cross-product source and candidate identity agreement outside matrix.evaluate()."""
     validate_input(document)
+    target_keys = {target_key(t) for t in document["targets"]}
+    target_products = {t[0] for t in target_keys}
+    expected_products = set(required_products) | target_products
+    require(bool(target_keys), "cross_product_provenance_incomplete")
+    require(expected_products <= target_products, "cross_product_provenance_incomplete")
+
     rows_by_scenario = {name: [] for name in OUTCOMES}
     for row in document["rows"]:
         rows_by_scenario[row["scenario"]].append(row)
 
     scenario_pins = {}
-    for scenario, rows in rows_by_scenario.items():
-        if not rows:
-            continue
+    for scenario in OUTCOMES:
+        rows = rows_by_scenario[scenario]
+        observed_targets = {target_key(row) for row in rows}
+        require(observed_targets == target_keys, "cross_product_provenance_incomplete")
         products_seen = {row["product"] for row in rows}
+        require(products_seen == expected_products, "cross_product_provenance_incomplete")
         first = rows[0]
         expected_repos = first["inputs"]["repositories"]
         expected_candidate = first["inputs"]["candidate"]
@@ -229,7 +237,6 @@ def main(argv=None):
     parser.add_argument("--output-evidence", type=Path, required=True)
     parser.add_argument("--output-report", type=Path)
     parser.add_argument("--output-matrix", type=Path)
-    parser.add_argument("--allow-regressions", action="store_true")
     args = parser.parse_args(argv)
     try:
         builds = read_document(args.builds)
@@ -261,9 +268,7 @@ def main(argv=None):
         args.output_matrix.parent.mkdir(parents=True, exist_ok=True)
         args.output_matrix.write_text(render_operator_matrix(report, provenance, regressions), encoding="utf-8")
     print(json.dumps(enriched, sort_keys=True))
-    if report["decision"] != "eligible_for_offline_opt_in":
-        return 3
-    if regressions and not args.allow_regressions:
+    if report["decision"] != "eligible_for_offline_opt_in" or regressions:
         return 3
     return 0
 

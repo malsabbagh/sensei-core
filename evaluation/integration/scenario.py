@@ -120,7 +120,7 @@ if __name__ == "__main__":
 '''
 
 
-def _git(root, *args):
+def _git_env():
     env = {
         "PATH": os.environ.get("PATH", os.defpath),
         "LC_ALL": "C",
@@ -135,14 +135,22 @@ def _git(root, *args):
         env[f"GIT_{role}_NAME"] = "Fixture"
         env[f"GIT_{role}_EMAIL"] = "fixture@example.invalid"
         env[f"GIT_{role}_DATE"] = "1700000000 +0000"
+    return env
+
+
+def _git_bytes(root, *args):
     return subprocess.run(
         ["git", "-C", str(root), "-c", "core.hooksPath=" + os.devnull, *args],
         check=True,
-        env=env,
+        env=_git_env(),
         capture_output=True,
-        text=True,
+        stdin=subprocess.DEVNULL,
         timeout=15,
-    ).stdout.strip()
+    ).stdout
+
+
+def _git(root, *args):
+    return _git_bytes(root, *args).decode("utf-8").strip()
 
 
 def layer_source(index, attempts):
@@ -238,12 +246,7 @@ def _file_blobs(roots, paths):
     for repo, rels in sorted(paths.items()):
         blobs[repo] = {}
         for rel in sorted(rels):
-            raw = subprocess.run(
-                ["git", "-C", str(roots[repo]), "cat-file", "blob", f"HEAD:{rel}"],
-                check=True,
-                capture_output=True,
-                timeout=15,
-            ).stdout
+            raw = _git_bytes(roots[repo], "cat-file", "blob", f"HEAD:{rel}")
             blobs[repo][rel] = _sha256_bytes(raw)
     return blobs
 
@@ -299,12 +302,7 @@ def _materialize_case(case_dir, scenario):
     # Build deterministic executable wheels directly from committed candidate blobs.
     runtime_wheels = {}
     for _layer, repo, mod_path, _fn in LAYERS:
-        blob = subprocess.run(
-            ["git", "-C", str(candidate_roots[repo]), "cat-file", "blob", f"HEAD:{mod_path}"],
-            check=True,
-            capture_output=True,
-            timeout=15,
-        ).stdout
+        blob = _git_bytes(candidate_roots[repo], "cat-file", "blob", f"HEAD:{mod_path}")
         mod_name = mod_path[:-3]
         whl_path, whl_sha = _build_module_wheel(wheels_dir, mod_name, blob)
         base_pin = next(p for p in baseline_pins if p["id"] == repo)
