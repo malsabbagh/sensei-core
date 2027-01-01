@@ -113,9 +113,12 @@ def compose_document(*, builds, projection, proof_paths, row_paths):
 
         rows = read_document(row_paths[product])
         require(type(rows) is list and len(rows) > 0, "invalid_product_rows")
+        product_targets = set()
+        product_cells = set()
         for row in rows:
             require(type(row) is dict and row.get("product") == product, "foreign_product_row")
             tkey = target_key(row)
+            product_targets.add(tkey)
             if tkey not in seen_targets:
                 seen_targets.add(tkey)
                 targets.append({
@@ -127,7 +130,26 @@ def compose_document(*, builds, projection, proof_paths, row_paths):
             rkey = row_key(row)
             require(rkey not in seen_rows, "duplicate_cell")
             seen_rows.add(rkey)
+            product_cells.add(rkey)
             all_rows.append(row)
+        for tkey in product_targets:
+            for scenario in OUTCOMES:
+                require((*tkey, scenario) in product_cells, "cross_product_provenance_incomplete")
+        require(
+            proof["rows"] == sorted(digest(row) for row in rows),
+            "qualification_rows_mismatch",
+        )
+        if product in builds and "sensei-core" in builds:
+            require(
+                proof["build"] == digest(builds[product])
+                and proof["core_build"] == digest(builds["sensei-core"]),
+                "qualification_build_mismatch",
+            )
+        if projection is not None:
+            require(
+                proof["projection"] == digest(projection),
+                "qualification_projection_mismatch",
+            )
 
     targets.sort(key=target_key)
     all_rows.sort(key=row_key)

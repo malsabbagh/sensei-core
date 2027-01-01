@@ -184,12 +184,12 @@ class SharedScenarioAndComposeTests(unittest.TestCase):
         self.assertEqual(res_tamper["qualifications"]["code-sensei"]["status"], "qualification_digest_mismatch")
         self.assertEqual(res_tamper["decision"], "hold")
 
-        # Adverse 2: stale projection fails proof binding.
+        # Adverse 2: stale projection fails proof binding at compose time (exit 2).
         stale_proj = projection | {"snapshot_digest": "9" * 64}
         stale_proj_path = self.base / "stale-projection.json"
         stale_proj_path.write_bytes(canonical(stale_proj) + b"\n")
         stale_argv = [stale_proj_path if str(x) == str(proj_path) else x for x in argv]
-        self.assertEqual(compose_main([str(x) for x in stale_argv]), 3)
+        self.assertEqual(compose_main([str(x) for x in stale_argv]), 2)
 
         # Adverse 3: measured regression holds compose_main even when another metric improved.
         reg_rows = json.loads(row_files["manager-sensei"].read_text(encoding="utf-8"))
@@ -212,7 +212,8 @@ class SharedScenarioAndComposeTests(unittest.TestCase):
         self.assertEqual(len(reg_report["measured_regressions"]), 1)
         self.assertEqual(reg_report["measured_regressions"][0]["regressions"], ["wall_ms"])
 
-        # Adverse 4: end-to-end compose_main rejects diverging per-product candidate digests (exit 2).
+        # Adverse 4: end-to-end compose_main rejects diverging per-product candidate digests (exit 2),
+        # even when QA re-signs its own proof for the swapped candidate!
         import contextlib
         import io
 
@@ -222,8 +223,14 @@ class SharedScenarioAndComposeTests(unittest.TestCase):
             mismatch_rows[0][mode]["input_digest"] = digest(mismatch_rows[0]["inputs"])
         mismatch_rows_path = self.base / "qa-mismatch-rows.json"
         mismatch_rows_path.write_bytes(canonical(mismatch_rows) + b"\n")
+        mismatch_proof_obj = json.loads(proofs["qa-sensei"].read_text(encoding="utf-8"))
+        mismatch_proof_obj["rows"] = sorted(digest(row) for row in mismatch_rows)
+        mismatch_proof_path = self.base / "qa-mismatch-proof.json"
+        mismatch_proof_path.write_bytes(canonical(mismatch_proof_obj) + b"\n")
         mismatch_argv = [
-            f"qa-sensei={mismatch_rows_path}" if x == f"qa-sensei={row_files['qa-sensei']}" else x
+            f"qa-sensei={mismatch_rows_path}" if x == f"qa-sensei={row_files['qa-sensei']}"
+            else f"qa-sensei={mismatch_proof_path}" if x == f"qa-sensei={proofs['qa-sensei']}"
+            else x
             for x in argv
         ]
         stderr_buf = io.StringIO()
@@ -232,6 +239,19 @@ class SharedScenarioAndComposeTests(unittest.TestCase):
         self.assertEqual(
             json.loads(stderr_buf.getvalue()),
             {"status": "invalid", "reason": "cross_product_candidate_mismatch"},
+        )
+
+        # Adverse 4b: un-resigned proof paired with mutated rows fails at compose_document.
+        unresigned_argv = [
+            f"qa-sensei={mismatch_rows_path}" if x == f"qa-sensei={row_files['qa-sensei']}" else x
+            for x in argv
+        ]
+        stderr_buf_unresigned = io.StringIO()
+        with contextlib.redirect_stderr(stderr_buf_unresigned):
+            self.assertEqual(compose_main(unresigned_argv), 2)
+        self.assertEqual(
+            json.loads(stderr_buf_unresigned.getvalue()),
+            {"status": "invalid", "reason": "qualification_rows_mismatch"},
         )
 
         # Adverse 5: end-to-end compose_main rejects omitted scenario from one product (exit 2).
