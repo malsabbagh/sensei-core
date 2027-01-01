@@ -94,6 +94,8 @@ def summarize_regressions(report):
 
 def compose_document(*, builds, projection, proof_paths, row_paths):
     """Assemble sensei.integration-input/1 without altering original owner proof bytes."""
+    require(set(proof_paths) == set(PRODUCTS), "qualification_evidence_missing")
+    require(set(row_paths) == set(PRODUCTS), "product_rows_missing")
     qualifications = {}
     targets = []
     seen_targets = set()
@@ -101,32 +103,31 @@ def compose_document(*, builds, projection, proof_paths, row_paths):
     seen_rows = set()
 
     for product in PRODUCTS:
-        if product in proof_paths:
-            with _regular(proof_paths[product], 2 * 1024 * 1024) as stream:
-                raw = stream.read(2 * 1024 * 1024 + 1)
-            require(len(raw) <= 2 * 1024 * 1024, "evidence_limit_exceeded")
-            qualifications[product] = hashlib.sha256(raw).hexdigest()
-            proof = parse(raw)
-            validate_proof(proof)
-            require(proof["product"] == product, "qualification_product_mismatch")
-        if product in row_paths:
-            rows = read_document(row_paths[product])
-            require(type(rows) is list, "invalid_product_rows")
-            for row in rows:
-                require(type(row) is dict and row.get("product") == product, "foreign_product_row")
-                tkey = target_key(row)
-                if tkey not in seen_targets:
-                    seen_targets.add(tkey)
-                    targets.append({
-                        "product": row["product"],
-                        "platform": row["platform"],
-                        "python": row["python"],
-                        "route": row["route"],
-                    })
-                rkey = row_key(row)
-                require(rkey not in seen_rows, "duplicate_cell")
-                seen_rows.add(rkey)
-                all_rows.append(row)
+        with _regular(proof_paths[product], 2 * 1024 * 1024) as stream:
+            raw = stream.read(2 * 1024 * 1024 + 1)
+        require(len(raw) <= 2 * 1024 * 1024, "evidence_limit_exceeded")
+        qualifications[product] = hashlib.sha256(raw).hexdigest()
+        proof = parse(raw)
+        validate_proof(proof)
+        require(proof["product"] == product, "qualification_product_mismatch")
+
+        rows = read_document(row_paths[product])
+        require(type(rows) is list and len(rows) > 0, "invalid_product_rows")
+        for row in rows:
+            require(type(row) is dict and row.get("product") == product, "foreign_product_row")
+            tkey = target_key(row)
+            if tkey not in seen_targets:
+                seen_targets.add(tkey)
+                targets.append({
+                    "product": row["product"],
+                    "platform": row["platform"],
+                    "python": row["python"],
+                    "route": row["route"],
+                })
+            rkey = row_key(row)
+            require(rkey not in seen_rows, "duplicate_cell")
+            seen_rows.add(rkey)
+            all_rows.append(row)
 
     targets.sort(key=target_key)
     all_rows.sort(key=row_key)

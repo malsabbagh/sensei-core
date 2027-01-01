@@ -250,6 +250,25 @@ class SharedScenarioAndComposeTests(unittest.TestCase):
             {"status": "invalid", "reason": "cross_product_provenance_incomplete"},
         )
 
+        # Adverse 6: missing product proof or missing product rows fail closed.
+        missing_proofs = {k: v for k, v in proofs.items() if k != "qa-sensei"}
+        with self.assertRaisesRegex(EvidenceError, "^qualification_evidence_missing$"):
+            compose_document(
+                builds=builds, projection=projection, proof_paths=missing_proofs, row_paths=row_files
+            )
+        missing_rows = {k: v for k, v in row_files.items() if k != "qa-sensei"}
+        with self.assertRaisesRegex(EvidenceError, "^product_rows_missing$"):
+            compose_document(
+                builds=builds, projection=projection, proof_paths=proofs, row_paths=missing_rows
+            )
+
+        # Adverse 7: materialize_shared_scenario refuses non-empty output directory.
+        non_empty = self.base / "occupied"
+        non_empty.mkdir()
+        (non_empty / "stale.txt").write_text("old", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "^output_directory_not_empty$"):
+            materialize_shared_scenario(non_empty)
+
 
 if __name__ == "__main__":
     unittest.main()

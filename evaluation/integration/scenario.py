@@ -405,6 +405,8 @@ def _materialize_case(case_dir, scenario):
 def materialize_shared_scenario(output_dir):
     """Create disposable pinned Git repos and manifest for all eight W3 scenarios."""
     root = Path(output_dir).resolve()
+    if root.exists() and any(root.iterdir()):
+        raise ValueError("output_directory_not_empty")
     root.mkdir(parents=True, exist_ok=True)
     scenarios = {}
     for scenario in OUTCOMES:
