@@ -370,7 +370,11 @@ class En03ActivationDiagnosticsTests(unittest.TestCase):
         self.assertTrue(all(row["remediation"] for row in table))
 
         repo_root = Path(__file__).resolve().parents[1]
-        env = {"PYTHONPATH": str(repo_root / "src"), "SECRET_CANARY": CANARY_SECRET}
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "PYTHONPATH": str(repo_root / "src"),
+            "SECRET_CANARY": CANARY_SECRET,
+        }
         json_proc = subprocess.run(
             [
                 sys.executable, "-B", "-m", "sensei_core",

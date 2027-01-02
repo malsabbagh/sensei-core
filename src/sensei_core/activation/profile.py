@@ -758,6 +758,8 @@ def resolve_activation(request: ActivationRequest) -> ActivationResolution:
             if _MODE_RANK[proj_mode] > _MODE_RANK[effective_mode]:
                 raise ActivationError("project_authority", field="mode")
             if proj_mode != effective_mode:
+                if "mode" not in overridable:
+                    raise ActivationError("non_overridable_choice", field="mode")
                 effective_mode = proj_mode
                 sources["mode"].append("project")
         if "limits" in proj:

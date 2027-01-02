@@ -33,13 +33,13 @@ from ._records import (
 from .index import (
     _SCHEMA,
     Grant,
-    IndexError,
     _build,
     _persist,
     _records,
     _screen,
     _Syntax,
 )
+from .index import IndexError as KnowledgeIndexError
 
 MANAGED_SCHEMA_VERSION = 1
 PROJECTION_VERSION = 1
@@ -68,6 +68,8 @@ _CACHE_MISS_OUTCOMES: dict[str, tuple[str, str]] = {
     "cache_unsupported": ("unsupported", "cache_unsupported"),
     "cache_unavailable": ("unsupported", "cache_unavailable"),
     "cache_readonly": ("unsupported", "cache_readonly"),
+    "incomplete_source": ("partial", "incomplete_source"),
+    "source_changed": ("stale", "source_changed"),
     "unsafe_cache": ("revoked", "unsafe_cache"),
     "workspace_cache_opt_in_required": ("unsupported", "workspace_cache_opt_in_required"),
 }
@@ -174,7 +176,7 @@ def _grant_digest(grant: Grant) -> str:
 def _validate_and_pin(scope: ManagedScope) -> tuple[_VerifiedManagedRequest | None, str | None, str | None]:
     """Validate version pins, revocation, grant, role, selection, and Git tree before any read."""
     if type(scope) is not ManagedScope:
-        raise IndexError("invalid_scope")
+        raise KnowledgeIndexError("invalid_scope")
     # 1. Check format & extractor/resolution/projection version pins first.
     if (
         scope.expected_schema_version != MANAGED_SCHEMA_VERSION
@@ -185,7 +187,7 @@ def _validate_and_pin(scope: ManagedScope) -> tuple[_VerifiedManagedRequest | No
         return None, "unsupported", "unsupported_version"
     # 2. Check role & grant structure before touching source or cache.
     if type(scope.role) is not str or not _LABEL.fullmatch(scope.role):
-        raise IndexError("invalid_role")
+        raise KnowledgeIndexError("invalid_role")
     grant = scope.grant
     if (
         type(grant) is not Grant
@@ -205,29 +207,29 @@ def _validate_and_pin(scope: ManagedScope) -> tuple[_VerifiedManagedRequest | No
         or len(grant.paths) > scope.limits.max_files
         or not all(map(_path, grant.paths))
     ):
-        raise IndexError("invalid_grant")
+        raise KnowledgeIndexError("invalid_grant")
     if type(scope.revoked) is not bool:
-        raise IndexError("invalid_grant")
+        raise KnowledgeIndexError("invalid_grant")
     # 3. Deny revoked access immediately before touching repository content or cache.
     if scope.revoked:
         return None, "revoked", "revoked_grant"
 
     if not _pin(scope.commit) or not _pin(scope.tree) or len(scope.commit) != len(scope.tree):
-        raise IndexError("invalid_pin")
+        raise KnowledgeIndexError("invalid_pin")
     if (
         type(scope.module_roots) is not tuple
         or len(scope.module_roots) > 16
         or not all(_path(root) or root == "." for root in scope.module_roots)
     ):
-        raise IndexError("invalid_module_roots")
+        raise KnowledgeIndexError("invalid_module_roots")
     paths = tuple(sorted(set(grant.paths)))
     roots = tuple(sorted(set(scope.module_roots), key=lambda r: (-len(r), r)))
     documents, invalid = _normalize_documents(scope.documents, set(paths), scope.limits)
     if invalid:
-        raise IndexError("invalid_document_grant")
+        raise KnowledgeIndexError("invalid_document_grant")
     if scope.selection_digest is not None:
         if type(scope.selection_digest) is not str or not _DIGEST.fullmatch(scope.selection_digest):
-            raise IndexError("invalid_selection")
+            raise KnowledgeIndexError("invalid_selection")
         sel_digest = scope.selection_digest
     else:
         sel_digest = digest({
@@ -241,7 +243,7 @@ def _validate_and_pin(scope: ManagedScope) -> tuple[_VerifiedManagedRequest | No
     try:
         root = Path(scope.repository).resolve(strict=True)
         if not ((root / ".git").exists() or (root / "objects").is_dir()):
-            raise IndexError("invalid_repository")
+            raise KnowledgeIndexError("invalid_repository")
         deadline = monotonic() + 30
         common = Path(
             _git(
@@ -251,10 +253,10 @@ def _validate_and_pin(scope: ManagedScope) -> tuple[_VerifiedManagedRequest | No
         info = common.stat()
         entries = _listed(root, deadline, scope.commit, scope.tree, paths)
         sizes = _sizes(root, deadline, entries)
-    except IndexError:
+    except KnowledgeIndexError:
         raise
     except (OSError, RuntimeError, ValueError):
-        raise IndexError("unverified_pin") from None
+        raise KnowledgeIndexError("unverified_pin") from None
 
     partition_key = digest((
         "managed.v1",
@@ -428,15 +430,15 @@ def _ok_result(
 
 def _validate_options(options: ManagedOptions) -> tuple[int, int]:
     if type(options) is not ManagedOptions:
-        raise IndexError("invalid_options")
+        raise KnowledgeIndexError("invalid_options")
     if options.no_cache and options.rebuild:
-        raise IndexError("conflicting_cache_options")
+        raise KnowledgeIndexError("conflicting_cache_options")
     if (options.base_commit is None) != (options.base_tree is None):
-        raise IndexError("invalid_pin")
+        raise KnowledgeIndexError("invalid_pin")
     if type(options.max_bytes) is not int or not 0 < options.max_bytes <= store._MAX_BYTES:
-        raise IndexError("invalid_retention")
+        raise KnowledgeIndexError("invalid_retention")
     if type(options.max_age_seconds) is not int or not 0 < options.max_age_seconds <= store._LIFETIME:
-        raise IndexError("invalid_retention")
+        raise KnowledgeIndexError("invalid_retention")
     return options.max_bytes, options.max_age_seconds
 
 
@@ -477,7 +479,7 @@ def resolve_managed_projection(
         )
         try:
             base_request, _, _ = _validate_and_pin(base_scope)
-        except IndexError as exc:
+        except KnowledgeIndexError as exc:
             if str(exc) != "unverified_pin":
                 raise
             base_request = None
@@ -672,26 +674,57 @@ def resolve_managed_projection(
             )
 
             try:
-                # Screen the candidate persistence payload explicitly BEFORE opening or staging any file.
+                # Screen privacy AND verify caller's tighter `max_bytes` bound strictly BEFORE
+                # calling `_persist` / opening or mutating any file on disk (RS-7C5A39, RS-189A28).
                 candidate_body = graph.to_dict()
                 del candidate_body["identity"], candidate_body["snapshot"]["commit"]
                 used_keys = sorted((syntax.reads.keys() | syntax.writes.keys()) & syntax.keys())
-                _screen(
-                    {
-                        "snapshots": [
-                            {
-                                "commit": request.commit,
-                                "tree": request.tree,
-                                "inventory": request.inventory_digest,
-                                "uses": used_keys,
-                                "graph": candidate_body,
-                            }
-                        ],
-                        "syntax": {key: syntax[key] for key in used_keys},
-                    },
-                    scope.policy,
-                )
-                stored_size = _persist(fd, request, graph, syntax, records["snapshots"], scope.policy)
+                current_entry = {
+                    "commit": request.commit,
+                    "tree": request.tree,
+                    "inventory": request.inventory_digest,
+                    "uses": used_keys,
+                    "graph": candidate_body,
+                }
+                candidate_records = {
+                    "snapshots": [current_entry],
+                    "syntax": {key: syntax[key] for key in used_keys},
+                }
+                _screen(candidate_records, scope.policy)
+                # Compute exact serialized entry size (64-byte hex digest + newline + canonical JSON).
+                older_for_persist = [
+                    item for item in records["snapshots"] if item["tree"] != request.tree
+                ]
+                while True:
+                    snap_list = [current_entry, *older_for_persist]
+                    key_set = sorted(set().union(*(item["uses"] for item in snap_list)))
+                    packet = {
+                        "schema": _SCHEMA,
+                        "partition": request.identity,
+                        "records": {
+                            "snapshots": snap_list,
+                            "syntax": {key: syntax[key] for key in key_set},
+                        },
+                    }
+                    estimated_size = 65 + len(store._canonical(packet))
+                    if estimated_size <= max_bytes:
+                        break
+                    if not older_for_persist:
+                        return _hold(
+                            "stale",
+                            "cache_capacity",
+                            role=request.role,
+                            partition_key=request.identity,
+                            cache_decision="stale",
+                            observed_reads={
+                                "cache_reads": int(has_prior_snapshots),
+                                "cache_writes": 0,
+                                "files_read": len(graph.files),
+                                **counters,
+                            },
+                        )
+                    older_for_persist.pop()
+                stored_size = _persist(fd, request, graph, syntax, older_for_persist, scope.policy)
             except privacy.PrivacyError:
                 return _hold(
                     "revoked",
@@ -705,14 +738,6 @@ def resolve_managed_projection(
                         "files_read": len(graph.files),
                         **counters,
                     },
-                )
-            if stored_size > max_bytes:
-                return _hold(
-                    "stale",
-                    "cache_capacity",
-                    role=request.role,
-                    partition_key=request.identity,
-                    cache_decision="stale",
                 )
             _, _, new_published = store.read(fd, schema=_SCHEMA, key=request.identity)
             recovered_stale = miss_reason in ("cache_expired", "cache_capacity")
@@ -769,9 +794,11 @@ def resolve_managed_projection(
                 require_complete=options.require_complete,
             )
         # Fail closed with explicit typed outcomes for all non-transient or fail_on_busy misses.
-        hold_outcome, hold_reason = _CACHE_MISS_OUTCOMES.get(
-            reason, ("unsupported", "unknown_cache_error")
-        )
+        if reason in _CACHE_MISS_OUTCOMES:
+            hold_outcome, hold_reason = _CACHE_MISS_OUTCOMES[reason]
+        else:
+            hold_outcome = "unsupported"
+            hold_reason = reason if _LABEL.fullmatch(reason) else "unknown_cache_error"
         return _hold(hold_outcome, hold_reason, role=request.role, partition_key=request.identity)
 
 
@@ -998,7 +1025,7 @@ def _run_managed_cli(args) -> int:
         result = resolve_managed_projection(scope, options)
         print(json.dumps(result.report, sort_keys=True))
         return 0 if result.status == "ok" else 1
-    except (IndexError, privacy.PrivacyError) as exc:
+    except (KnowledgeIndexError, privacy.PrivacyError) as exc:
         print(json.dumps({"status": "refused", "reason_code": str(exc)}, sort_keys=True))
         return 1
     except (TypeError, ValueError, OSError):

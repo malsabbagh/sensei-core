@@ -236,6 +236,48 @@ class En02ActivationProfileTests(unittest.TestCase):
                         )
                     )
 
+        # RS-0ADA5A & RS-43DA77: Project/native layers can validly narrow trusted ceilings (routes,
+        # network, read_roots), and omitting cache_enabled in native_limits preserves profile caching.
+        narrow_trusted = resolve_activation(
+            ActivationRequest(
+                product="code-sensei",
+                workflow="staged",
+                profile_document=base_profile,
+                project_restrictions={
+                    "limits": {
+                        "allowed_routes": ["offline"],
+                        "allow_network": False,
+                    }
+                },
+                native_limits={
+                    "limits": {
+                        "read_roots": [str(sub_dir)],
+                    }
+                },
+                base=self.base,
+            )
+        )
+        self.assertEqual(narrow_trusted.limits.allowed_routes, ("offline",))
+        self.assertFalse(narrow_trusted.limits.allow_network)
+        self.assertEqual(narrow_trusted.limits.read_roots, (sub_dir,))
+        self.assertTrue(narrow_trusted.limits.cache_enabled)
+
+        # RS-546C24: Project cannot mutate mode when operator profile pins `overridable: []`.
+        locked_profile = {
+            "schema": "sensei.activation/1",
+            "defaults": {"mode": "preview", "overridable": []},
+        }
+        with self.assertRaisesRegex(ActivationError, "^non_overridable_choice$"):
+            resolve_activation(
+                ActivationRequest(
+                    product="code-sensei",
+                    workflow="staged",
+                    profile_document=locked_profile,
+                    project_restrictions={"mode": "standalone"},
+                    base=self.base,
+                )
+            )
+
         # RS-769DE0 & RS-C9A8D8: Untrusted project_restrictions cannot downgrade an admitted enabled job.
         for proj_mode in ("preview", "standalone"):
             with self.subTest(admitted_downgrade_via_project=proj_mode):

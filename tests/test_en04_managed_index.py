@@ -240,12 +240,15 @@ class En04ManagedIndexTests(unittest.TestCase):
         self.assertEqual(recovered_store.graph_digest, full_res.graph_digest)
         self.assertEqual(mgr.resolve(self._scope()).outcome, "warm")
 
-        # RS-F5372D & RS-D81A2A: Non-transient CacheMiss reasons fail closed with explicit typed outcomes.
+        # RS-F5372D, RS-D81A2A & RS-FA27D8: Non-transient CacheMiss reasons fail closed with explicit typed outcomes.
         for miss_reason, expected_outcome, expected_code in (
             ("cache_corrupt", "stale", "cache_corrupt"),
+            ("incomplete_source", "partial", "incomplete_source"),
+            ("source_changed", "stale", "source_changed"),
             ("unsafe_cache", "revoked", "unsafe_cache"),
             ("cache_unsupported", "unsupported", "cache_unsupported"),
-            ("unexpected_internal_miss", "unsupported", "unknown_cache_error"),
+            ("cache_stale_custom", "unsupported", "cache_stale_custom"),
+            ("bad reason with spaces!", "unsupported", "unknown_cache_error"),
         ):
             with (
                 self.subTest(miss_reason=miss_reason),
@@ -256,6 +259,22 @@ class En04ManagedIndexTests(unittest.TestCase):
                 (held_miss.status, held_miss.outcome, held_miss.reason_code, held_miss.effects_occurred),
                 ("hold", expected_outcome, expected_code, False),
             )
+
+        # RS-189A28: Tighter caller max_bytes refuses BEFORE calling _persist/publish,
+        # preserving any prior verified snapshot byte-for-byte on disk!
+        prior_bytes = entry.read_bytes()
+        tiny_mgr = self._manager(max_bytes=32)
+        with (
+            patch("sensei_core.knowledge.managed._persist", side_effect=AssertionError("_persist must not run over max_bytes")),
+            patch.object(store, "publish", side_effect=AssertionError("publish must not run over max_bytes")),
+        ):
+            over_cap = tiny_mgr.resolve(self._scope(), allow_refresh=True)
+        self.assertEqual(
+            (over_cap.status, over_cap.outcome, over_cap.reason_code, over_cap.effects_occurred),
+            ("hold", "stale", "cache_capacity", False),
+        )
+        self.assertEqual(over_cap.report["observed_reads"]["cache_writes"], 0)
+        self.assertEqual(entry.read_bytes(), prior_bytes)
 
         # RS-7C5A39 / RS-FA762D / RS-6EE1C8: Privacy refusal screens strictly BEFORE _persist/publish;
         # zero staging/index files are ever touched, and observed_reads accurately reports files_read.
