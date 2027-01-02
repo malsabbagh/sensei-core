@@ -18,6 +18,7 @@ from evaluation.activation import (
     ActivationValidationError,
     build_synthetic_campaign,
     evaluate_campaign,
+    finalize_manifest,
     parse_campaign_bytes,
     render_markdown_summary,
     run_negative_controls,
@@ -170,6 +171,24 @@ class En05En08ActivationConformanceTests(unittest.TestCase):
         for prod in PRODUCTS:
             self.assertIn(f"{prod}-S0", summary)
             self.assertIn(f"{prod}-R0", summary)
+
+    def test_finalize_manifest_reconciles_decision_exit_code_and_digest(self) -> None:
+        campaign = build_synthetic_campaign(include_code_linux=True, merged=True)
+        manifest = evaluate_campaign(campaign)
+        initial_digest = manifest["manifest_digest"]
+        self.assertEqual(manifest["decision"], "ready_for_offline_pilot")
+        self.assertEqual(manifest["exit_code"], 0)
+
+        manifest["negative_controls"] = {"total": 13, "passed": 12, "all_passed": False, "results": []}
+        manifest["violations"].append({"suite": "controls", "code": "negative_control_failed"})
+        finalize_manifest(manifest)
+        self.assertEqual(manifest["decision"], "invalid")
+        self.assertEqual(manifest["exit_code"], 2)
+        self.assertNotEqual(manifest["manifest_digest"], initial_digest)
+        # Re-finalizing without changes is idempotent
+        digest_after = manifest["manifest_digest"]
+        finalize_manifest(manifest)
+        self.assertEqual(manifest["manifest_digest"], digest_after)
 
     def test_cli_clean_directory_execution_and_no_stale_output_on_invalid(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

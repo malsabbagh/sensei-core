@@ -995,6 +995,37 @@ def _evaluate_en08(
     }
 
 
+def _is_blocking_pilot_hold(hold: dict[str, Any]) -> bool:
+    code = str(hold.get("code", ""))
+    return not (
+        code.startswith(
+            ("independent_gate_held:live_provider_inference", "independent_gate_held:hosted_publication")
+        )
+        or code == "unsupported_or_held_routes_preserved"
+    )
+
+
+def finalize_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
+    """Reconcile decision/exit_code from violations and holds, then compute manifest_digest."""
+    violations = manifest.get("violations", [])
+    holds = manifest.get("holds", [])
+    blocking_pilot_holds = [h for h in holds if _is_blocking_pilot_hold(h)]
+
+    if violations:
+        manifest["decision"] = "invalid"
+        manifest["exit_code"] = 2
+    elif blocking_pilot_holds:
+        manifest["decision"] = "held_offline_pilot_candidate"
+        manifest["exit_code"] = 3
+    else:
+        manifest["decision"] = "ready_for_offline_pilot"
+        manifest["exit_code"] = 0
+
+    manifest.pop("manifest_digest", None)
+    manifest["manifest_digest"] = canonical_digest(manifest)
+    return manifest
+
+
 def evaluate_campaign(
     document: dict[str, Any],
     *,
@@ -1057,26 +1088,6 @@ def evaluate_campaign(
         holds=holds,
     )
 
-    blocking_pilot_holds = [
-        h
-        for h in holds
-        if not (
-            h["code"].startswith("independent_gate_held:live_provider_inference")
-            or h["code"].startswith("independent_gate_held:hosted_publication")
-            or h["code"] == "unsupported_or_held_routes_preserved"
-        )
-    ]
-
-    if violations:
-        decision = "invalid"
-        exit_code = 2
-    elif blocking_pilot_holds:
-        decision = "held_offline_pilot_candidate"
-        exit_code = 3
-    else:
-        decision = "ready_for_offline_pilot"
-        exit_code = 0
-
     input_label = Path(input_path).name if input_path is not None else "campaign-input.json"
     rerun_command = (
         f"python3.14 -B -m evaluation.activation --input {input_label} "
@@ -1090,8 +1101,8 @@ def evaluate_campaign(
         "python_version": document["python_version"],
         "host_platform": document["host_platform"],
         "candidate_notice": document["candidate_notice"],
-        "decision": decision,
-        "exit_code": exit_code,
+        "decision": "invalid",
+        "exit_code": 2,
         "dispatch_authority": False,
         "live_provider_authority": False,
         "hosted_publication_authority": False,
@@ -1104,5 +1115,4 @@ def evaluate_campaign(
         "violations": violations,
         "holds": holds,
     }
-    manifest["manifest_digest"] = canonical_digest(manifest)
-    return manifest
+    return finalize_manifest(manifest)

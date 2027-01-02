@@ -39,7 +39,10 @@ python3.14 -B -m evaluation.activation \
   --out-summary activation-summary.md
 ```
 
-### Exit Codes
+### Conformance CLI Exit Codes (`python3.14 -B -m evaluation.activation`)
+
+The `evaluation.activation` conformance evaluator uses the following exit codes
+(distinct from the individual product launcher CLIs documented below):
 
 | Exit | Decision | Meaning |
 | ---: | --- | --- |
@@ -54,7 +57,7 @@ are insufficient to identify an enablement-capable artifact:
 
 1. Always pin every distribution by **exact release version, source revision, and wheel SHA-256** (and `capability_digest` for `sensei-core`).
 2. Before enabling any workflow, verify compatibility via `--core-explain --json` from the target isolated environment outside source checkouts.
-3. Same-version builds lacking required hooks or matching `capability_digest` must hold with `incompatible_build` (exit `1`) before any side effect.
+3. On a same-version wrong build lacking required hooks or matching `capability_digest`, **product launcher CLIs** (`code-sensei`, `manager-sensei`, `review-sensei`, `qa-sensei`) must hold with `reason_code="incompatible_build"` and product-launcher exit `1` before any side effect; when validating a campaign manifest, the **`evaluation.activation` conformance CLI** exits `2` (`invalid`) if a campaign fails to reject same-version incompatible builds (or `0`/`3` when the rejection is verified).
 
 ## Staged Offline Pilot Rollout & Per-Workflow Rollback
 

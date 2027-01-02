@@ -9,9 +9,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .contract import DISTRIBUTIONS, ActivationValidationError, canonical_digest, read_campaign_file
+from .contract import DISTRIBUTIONS, ActivationValidationError, read_campaign_file
 from .controls import build_synthetic_campaign, run_negative_controls
-from .evaluate import evaluate_campaign
+from .evaluate import evaluate_campaign, finalize_manifest
 from .render import render_markdown_summary
 
 
@@ -88,11 +88,7 @@ def main(argv: list[str] | None = None) -> int:
                 manifest["violations"].append(
                     {"suite": "controls", "code": "negative_control_failed"}
                 )
-                manifest["decision"] = "invalid"
-                manifest["exit_code"] = 2
-            # Recompute manifest_digest after attaching controls
-            manifest.pop("manifest_digest", None)
-            manifest["manifest_digest"] = canonical_digest(manifest)
+            finalize_manifest(manifest)
     except ActivationValidationError as exc:
         print(json.dumps({"status": "invalid", "reason": str(exc)}, sort_keys=True), file=sys.stderr)
         return 2

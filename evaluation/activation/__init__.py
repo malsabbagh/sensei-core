@@ -17,7 +17,7 @@ from .contract import (
     read_campaign_file,
 )
 from .controls import build_synthetic_campaign, run_negative_controls
-from .evaluate import evaluate_campaign
+from .evaluate import evaluate_campaign, finalize_manifest
 from .render import render_markdown_summary
 
 __all__ = [
@@ -35,6 +35,7 @@ __all__ = [
     "build_synthetic_campaign",
     "canonical_digest",
     "evaluate_campaign",
+    "finalize_manifest",
     "parse_campaign_bytes",
     "read_campaign_file",
     "render_markdown_summary",
