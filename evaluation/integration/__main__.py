@@ -38,17 +38,21 @@ def main(argv=None):
             from .fixture import run_fixture
 
             document = run_fixture()
+            report = evaluate(document, fixture=True)
         else:
             document = read_document(args.evidence)
-        report = evaluate(
-            document, wheels=_paths(args.wheel, DISTRIBUTIONS), proofs=_paths(args.proof, PRODUCTS)
-        )
+            report = evaluate(
+                document,
+                wheels=_paths(args.wheel, DISTRIBUTIONS),
+                proofs=_paths(args.proof, PRODUCTS),
+                evidence_path=args.evidence,
+            )
     except EvidenceError as error:
         print(json.dumps({"status": "invalid", "reason": str(error)}), file=sys.stderr)
         return 2
     print(json.dumps(report, sort_keys=True))
     if args.fixture:
-        return int(any(t["status"] == "hold" for t in report["targets"]))
+        return 0 if report["decision"] == "fixture_only" else 1
     return 0 if report["decision"] == "eligible_for_offline_opt_in" else 3
 
 

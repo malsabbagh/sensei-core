@@ -455,7 +455,7 @@ class MatrixTests(unittest.TestCase):
             code = guarded(main, ["--fixture"])
         self.assertEqual(missing.exception.code, 2)
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(out.getvalue())["decision"], "hold")
+        self.assertEqual(json.loads(out.getvalue())["decision"], "fixture_only")
         self.assertEqual(set(self.base.rglob("*")), before)
 
 

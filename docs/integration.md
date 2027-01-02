@@ -156,21 +156,51 @@ out of evidence and proof documents.
 
 ### Read the decision
 
-The matrix shows named gaps for absent products, unsupported routes, missing
-wheel pins, unbound proof rows and unobserved scenarios. A hold can also
-reflect a measured regression, including a lost test obligation, privacy leak,
-unsafe omission, changed paired input or replay effect. No improvement can
-waive a hard gate. The summary records assigned and observed denominators,
-correct and false holds, repairs and cost when measured. Cost includes index
-work and failed cases. An unmeasured cell or a zero verified-success
-denominator leaves the cost-per-success ratio unavailable.
+`evaluation.integration.evaluate()` is the single qualification verdict path
+used by both `python3 -B -m evaluation.integration` and
+`python3 -B -m evaluation.integration.compose`. Per-target statuses,
+top-level `decision`, `shared_provenance`, `measured_regressions`,
+`hold_reasons`, rendered operator Markdown, CLI exit status and the generated
+`rerun` command always agree.
 
-Offline opt-in eligibility requires the five verified wheels, all four
-product qualifications, the installed four-reader projection and complete
-target rows with a measured gain. Declare unsupported routes in the product
-proof so they appear as disabled gaps. An unsupported route listed as a
-requested target holds the matrix. Live provider qualification requires its
-own authorized evidence.
+- **Unified gates:** installed eligibility requires all five verified wheels,
+  all four bound product proofs (exact original bytes, build, projection and
+  row digests), the verified single-extraction four-reader projection,
+  `shared_provenance_verified` across products (identical `repositories`,
+  `candidate` and `policy` pins per scenario), complete required targets
+  (including both `linux` and `macos` for `code-sensei`) with all eight
+  scenarios, zero
+  quality or measured regressions, complete required paired measurements, and
+  at least one measured gain per target.
+- **Section 8 measurement and regression rules:** any measured regression
+  (`new > old`) in `parse_count`, `work_units`, `wire_bytes`, `source_bytes`,
+  `wall_ms`, `peak_bytes`, `disk_bytes` or `total_cost_units` (`usage_units +
+  index_units`), any quality regression (`first_attempt_success` changing
+  `true -> false`, `repair_count` increasing, coverage/findings/tests drift,
+  unknown charges, or nonzero restart/replay effects), any missing required
+  measurement (`parse_count`, `source_bytes`, `wire_bytes`, `work_units`,
+  `usage_units`, `index_units`, `repair_count`, `charges`) or unpaired optional
+  measurement, or zero measured gains (`not better`) puts the target and
+  top-level decision on `hold`. No improvement can waive a regression or hard
+  gate.
+- **Exit codes and fixture semantics:** CLI exits are `0` for complete
+  installed `eligible_for_offline_opt_in` (with `dispatch_authority: false`),
+  `3` for a valid installed `hold` (including mixed-gain regressions and
+  cross-product mismatches), and `2` for invalid input or an uncomposable
+  campaign (such as missing required proofs, schema errors, or un-resigned row
+  mismatches). `--fixture` preserves separate conformance semantics
+  (`decision: "fixture_only"`, exit `0` when fixture checks pass and `1` on a
+  fixture regression). `dispatch_authority` remains `false` on every path.
+- **Operator matrix and reproducibility:** `render_operator_matrix()` prints
+  the exact verdict (`eligible_for_offline_opt_in` or `hold`, never claiming
+  eligibility on a hold), target statuses and explicit hold/regression
+  reasons, denominators (`assigned`/`observed`, verified successes, expected
+  and false holds, no-ops, first-pass, repairs, findings, tests, standalone
+  and integrated costs, and cost per verified success or `unavailable`),
+  policy and snapshot/graph digests, original qualification proof SHA-256
+  digests, build versions/revisions/wheel SHA-256s, declared unsupported
+  routes, rollback steps, and a relative-path `rerun` command executable from
+  the evidence package directory.
 
 For rollback, disable Core selection for new tasks. Keep the compatible
 reader, original manifests and receipt bindings for admitted runs. Preserve
@@ -198,8 +228,37 @@ python -I -B "$core_source/evaluation/snapshots/installed.py" \
   --wheel "code-sensei=$CODE_WHEEL" \
   --wheel "manager-sensei=$MANAGER_WHEEL" \
   --wheel "review-sensei=$REVIEW_WHEEL" \
-  --wheel "qa-sensei=$QA_WHEEL"
+  --wheel "qa-sensei=$QA_WHEEL" \
+  --export-dir "$SHARED_EXPORT_DIR"
 ```
+
+When `--export-dir` is supplied, the runner builds the single `app` Git
+repository inside an atomic staging directory, binds `grant.policy_digest` to
+the canonical `architecture-baseline/v1` digest (preserving the raw
+`policy.txt` hash separately as `raw_policy_digest` in export metadata),
+executes the single extraction (`extractions == 1`), verifies all four
+installed readers against that exact snapshot, verifies all remaining controls,
+and atomically promotes the directory containing:
+
+- `manifest.json` (`schema: "sensei.shared-projection-export/1"`,
+  `snapshot_digest`, `policy_digest`, `raw_policy_digest`, `scope_digest`,
+  `repositories`, `files` SHA-256 map, and `repos_relpath: "repos"`)
+- `baseline.json` (canonical `architecture-baseline/v1` JSON + newline)
+- `snapshot.json` (exact canonical `sensei.knowledge/1` bytes from the single
+  extraction, never re-extracted)
+- `grant.json` (canonical grant JSON bound to `policy_digest` and
+  `snapshot_digest`)
+- `projection.json` (`matrix.projection.observation`)
+- `roots.json` (relative mapping `{"app": "repos/app"}` with no host paths)
+- `repos/app/` (clean live Git repository matching the pinned commit and tree)
+
+The export fails closed if `--export-dir` already exists non-empty or is a
+symlink, and leaves no partial files on failure. Consumers validate and load
+the exported bundle without re-extracting via
+`evaluation.snapshots.compare.load_shared_projection_export(export_dir)`,
+which checks every file digest, canonical baseline digest (refusing a raw
+`policy.txt` digest substituted as `policy_digest`), grant binding, snapshot
+digest, symlink containment, and live Git tree state.
 
 The runner compares supplied wheel digests, metadata and installed package
 member bytes. Each check starts a separate interpreter outside the source
@@ -235,16 +294,16 @@ outside all checkouts so every product exercises the exact same committed Git
 repositories, policy document, candidate blobs and executable wheels:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python -B -m evaluation.integration.scenario --out "$SCENARIO_DIR"
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m evaluation.integration.scenario --out "$SCENARIO_DIR"
 ```
 
 After collecting each product owner's original `sensei.integration-proof/1`
 bytes and paired `installed_offline` rows on the pinned builds and shared
-projection, compose the evidence document, verify cross-product candidate
-provenance, check measured regressions and render the redacted operator matrix:
+projection, compose the evidence document, run the unified evaluator and
+render the redacted operator matrix:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python -B -m evaluation.integration.compose \
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m evaluation.integration.compose \
   --builds "$BUILDS" \
   --projection "$PROJECTION" \
   --wheel "sensei-core=$CORE_WHEEL" \
@@ -266,9 +325,9 @@ PYTHONDONTWRITEBYTECODE=1 python -B -m evaluation.integration.compose \
 ```
 
 `evaluation.integration.compose` hashes each owner's original proof bytes
-without reserializing them, verifies that all four products share the same
-`repositories` and `candidate` pins for every scenario (failing closed with
-`cross_product_candidate_mismatch` if any candidate diverges), runs
-`evaluation.integration.evaluate`, surfaces every measured regression, and
-exits 0 only when the matrix is `eligible_for_offline_opt_in` with zero
-measured regressions.
+without reserializing them, delegates all provenance, completeness, quality,
+regression and gain checks to `evaluation.integration.evaluate()`, writes
+outputs atomically (unlinking stale outputs on invalid input so an earlier
+eligible artifact can never remain), and exits `0` only when the unified
+verdict is `eligible_for_offline_opt_in` (`3` on a valid `hold`, `2` on
+invalid/uncomposable input).
