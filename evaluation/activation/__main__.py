@@ -66,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--run-controls",
         action="store_true",
-        help="Run all 13 negative controls against the campaign and attach control results.",
+        help="Run all 14 negative controls against the campaign and attach control results.",
     )
     args = parser.parse_args(argv)
 

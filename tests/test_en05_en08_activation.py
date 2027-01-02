@@ -45,8 +45,8 @@ class En05En08ActivationConformanceTests(unittest.TestCase):
         self.assertEqual(manifest["en05"]["held_cases"], 0)
 
         controls = run_negative_controls(campaign)
-        self.assertEqual(controls["total"], 13)
-        self.assertEqual(controls["passed"], 13)
+        self.assertEqual(controls["total"], 14)
+        self.assertEqual(controls["passed"], 14)
         self.assertTrue(controls["all_passed"])
 
     def test_pre_merge_and_code_linux_hold_returns_exit_3_without_violations(self) -> None:
@@ -164,13 +164,50 @@ class En05En08ActivationConformanceTests(unittest.TestCase):
         self.assertIn("EN-06 · Final Protection & Route-by-Sink Boundaries", summary)
         self.assertIn("EN-07 · Reservations, Spend (`known` vs `unknown`)", summary)
         self.assertIn("EN-08 · Distribution, Upgrade, Trusted-Host Wiring & Independent Gates", summary)
-        self.assertIn("Negative Controls (13/13 rejected cleanly)", summary)
+        self.assertIn("Negative Controls (14/14 rejected cleanly)", summary)
         self.assertIn("python3.14 -B -m evaluation.activation --input campaign-input.json", summary)
         for dist in DISTRIBUTIONS:
             self.assertIn(dist, summary)
         for prod in PRODUCTS:
             self.assertIn(f"{prod}-S0", summary)
             self.assertIn(f"{prod}-R0", summary)
+
+    def test_en05_checks_human_json_parity_on_held_and_unverified_rows(self) -> None:
+        campaign = build_synthetic_campaign()
+        target = next(r for r in campaign["activation_cases"] if r["id"] == "code-sensei-E1")
+        target["status"] = "held"
+        target["hold_reason"] = "awaiting_linux_runner"
+        target["hold_owner"] = "CODE-HOST"
+        target["next_action"] = "Run on Linux runner."
+        target["cli_evidence"]["human_json_parity"] = False
+
+        manifest = evaluate_campaign(campaign)
+        self.assertEqual(manifest["decision"], "invalid")
+        self.assertEqual(manifest["exit_code"], 2)
+        codes = {v["code"] for v in manifest["violations"]}
+        self.assertIn("human_json_parity_failed", codes)
+
+    def test_en06_requires_verified_route_per_product_and_strict_transport_allowlist(self) -> None:
+        # 1. All-held EN-06 campaign must NOT claim ready_for_offline_pilot
+        held_campaign = build_synthetic_campaign()
+        for row in held_campaign["boundaries"]["routes"]:
+            row["support_state"] = "held"
+        held_manifest = evaluate_campaign(held_campaign)
+        self.assertEqual(held_manifest["decision"], "invalid")
+        self.assertEqual(held_manifest["exit_code"], 2)
+        held_codes = {v["code"] for v in held_manifest["violations"]}
+        self.assertIn("product_missing_verified_boundary_route", held_codes)
+
+        # 2. Unlisted/external transport (not containing 'live'/'native_cli') must still be rejected
+        bad_transport_campaign = build_synthetic_campaign()
+        for row in bad_transport_campaign["boundaries"]["routes"]:
+            if row["product"] == "code-sensei" and row["workflow"] == "staged":
+                row["transport"] = "https_external_vendor_endpoint"
+        bad_manifest = evaluate_campaign(bad_transport_campaign)
+        self.assertEqual(bad_manifest["decision"], "invalid")
+        self.assertEqual(bad_manifest["exit_code"], 2)
+        bad_codes = {v["code"] for v in bad_manifest["violations"]}
+        self.assertIn("prohibited_transport_claimed_verified", bad_codes)
 
     def test_finalize_manifest_reconciles_decision_exit_code_and_digest(self) -> None:
         campaign = build_synthetic_campaign(include_code_linux=True, merged=True)

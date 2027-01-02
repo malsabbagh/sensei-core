@@ -19,7 +19,7 @@ and requires zero sibling product checkouts in public `sensei-core` CI.
 From any clean directory with `sensei-core` on `PYTHONPATH`:
 
 ```sh
-# 1. Self-contained synthetic CI fixture + all 13 negative controls
+# 1. Self-contained synthetic CI fixture + all 14 negative controls
 python3.14 -B -m evaluation.activation \
   --fixture \
   --run-controls \

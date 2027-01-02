@@ -27,6 +27,9 @@ from .contract import (
     REQUIRED_VARIANTS,
     ROLLBACK_CHECK_KEYS,
     SUPPORT_STATES,
+    VERIFIED_LOOPBACK_TRANSPORTS,
+    VERIFIED_OFFLINE_TRANSPORTS,
+    VERIFIED_SAFE_TRANSPORTS,
     ZERO_EFFECT_CASES,
     ActivationValidationError,
     canonical_digest,
@@ -352,13 +355,18 @@ def _evaluate_en05(
             violations.append({"suite": "EN-05", "code": str(exc), "id": row_id})
             continue
 
+        cli_parity = cli_ev["human_json_parity"]
+        if cli_parity is False or (
+            (status == "verified" or _check_non_empty_str(cli_ev["command_redacted"]))
+            and cli_parity is not True
+        ):
+            violations.append({"suite": "EN-05", "code": "human_json_parity_failed", "id": row_id})
+
         if status == "verified":
             if cli_ev["verified"] is not True or host_ev["verified"] is not True:
                 violations.append(
                     {"suite": "EN-05", "code": "unverified_cli_host_parity", "id": row_id}
                 )
-            if cli_ev["human_json_parity"] is not True:
-                violations.append({"suite": "EN-05", "code": "human_json_parity_failed", "id": row_id})
             if (
                 cli_ev["executable_origin_outside_checkout"] is not True
                 or host_ev["package_origin_outside_checkout"] is not True
@@ -474,6 +482,7 @@ def _evaluate_en06(
     )
 
     covered_products: set[str] = set()
+    verified_products: set[str] = set()
     review_workflows: set[str] = set()
     supported_count = 0
     held_or_unsupported_count = 0
@@ -493,12 +502,21 @@ def _evaluate_en06(
         if product == "review-sensei":
             review_workflows.add(workflow)
 
-        # Enforce live/opaque/hosted boundaries cannot be marked verified here
-        lowered_transport = str(transport).lower()
+        # Enforce closed allowlist of safe offline/loopback transports for verified states
         lowered_sink = str(entry["output_sink"]).lower()
         if state in ("verified_offline", "verified_loopback"):
             supported_count += 1
-            if "live" in lowered_transport or "native_cli" in lowered_transport:
+            verified_products.add(product)
+            allowed_for_state = (
+                VERIFIED_OFFLINE_TRANSPORTS
+                if state == "verified_offline"
+                else VERIFIED_LOOPBACK_TRANSPORTS
+            )
+            if (
+                type(transport) is not str
+                or transport not in VERIFIED_SAFE_TRANSPORTS
+                or transport not in allowed_for_state
+            ):
                 violations.append(
                     {
                         "suite": "EN-06",
@@ -583,6 +601,16 @@ def _evaluate_en06(
     missing_products = [p for p in PRODUCTS if p not in covered_products]
     if missing_products:
         violations.append({"suite": "EN-06", "code": "missing_boundary_products", "missing": missing_products})
+
+    unverified_products = [p for p in PRODUCTS if p not in verified_products]
+    if unverified_products:
+        violations.append(
+            {
+                "suite": "EN-06",
+                "code": "product_missing_verified_boundary_route",
+                "missing": unverified_products,
+            }
+        )
 
     if not (any("review" in w.lower() for w in review_workflows) and any("decision" in w.lower() for w in review_workflows)):
         violations.append({"suite": "EN-06", "code": "review_and_decision_not_separated"})

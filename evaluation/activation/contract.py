@@ -51,6 +51,11 @@ EFFECT_COUNTERS = ("dispatches", "charges", "tests", "approvals", "writes")
 
 CASE_STATUSES = ("verified", "held", "unverified", "failed")
 SUPPORT_STATES = ("verified_offline", "verified_loopback", "held", "unsupported", "unverified")
+VERIFIED_OFFLINE_TRANSPORTS = frozenset({"offline", "offline_local_probe"})
+VERIFIED_LOOPBACK_TRANSPORTS = frozenset(
+    {"loopback_http_127_0_0_1", "loopback_http", "local_loopback"}
+)
+VERIFIED_SAFE_TRANSPORTS = VERIFIED_OFFLINE_TRANSPORTS | VERIFIED_LOOPBACK_TRANSPORTS
 CANDIDATE_STATES = ("pre_merge_enablement_candidate", "merged_release_candidate", "synthetic_fixture")
 HOSTED_WIRING_STATES = ("supported_offline_ci", "typed_refusal_held")
 

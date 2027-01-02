@@ -488,6 +488,10 @@ def _control_mutations() -> list[tuple[str, str, Any]]:
     def allow_same_version_incompatible(doc: dict[str, Any]) -> None:
         doc["distribution"]["install_matrix"]["review-sensei"]["same_version_incompatible_rejected"] = False
 
+    def mark_all_boundary_routes_held(doc: dict[str, Any]) -> None:
+        for row in doc["boundaries"]["routes"]:
+            row["support_state"] = "held"
+
     return [
         ("missing_case_row", "missing_activation_cases", drop_case),
         ("duplicate_case_row", "duplicate_case_row", duplicate_case),
@@ -497,6 +501,7 @@ def _control_mutations() -> list[tuple[str, str, Any]]:
         ("substituted_build_digest", "substituted_product_build", substitute_build_digest),
         ("disabled_observer", "disabled_or_unverified_observer", disable_observer),
         ("boundary_mutation_unblocked", "boundary_mutation_not_blocked", leak_boundary_canary),
+        ("all_boundary_routes_held", "product_missing_verified_boundary_route", mark_all_boundary_routes_held),
         ("live_provider_claimed_approved", "prohibited_gate_not_held", claim_live_provider_approved),
         ("silent_zero_filled_spend", "silent_zero_filled_unknown_spend", zero_fill_unknown_spend),
         ("nonzero_replay_effect", "nonzero_terminal_replay_delta", nonzero_replay_dispatch),
@@ -510,7 +515,7 @@ def _control_mutations() -> list[tuple[str, str, Any]]:
 
 
 def run_negative_controls(base_campaign: dict[str, Any]) -> dict[str, Any]:
-    """Run all 13 isolated negative controls and confirm each prevents a clean aggregate."""
+    """Run all 14 isolated negative controls and confirm each prevents a clean aggregate."""
     results: list[dict[str, Any]] = []
     passed = 0
     for name, expected_code, mutator in _control_mutations():
