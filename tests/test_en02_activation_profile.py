@@ -236,6 +236,63 @@ class En02ActivationProfileTests(unittest.TestCase):
                         )
                     )
 
+        # RS-769DE0 & RS-C9A8D8: Untrusted project_restrictions cannot downgrade an admitted enabled job.
+        for proj_mode in ("preview", "standalone"):
+            with self.subTest(admitted_downgrade_via_project=proj_mode):
+                refused = resolve_activation(
+                    ActivationRequest(
+                        product="code-sensei",
+                        workflow="staged",
+                        profile_document=base_profile,
+                        requested_mode="enabled",
+                        admitted_mode="enabled",
+                        project_restrictions={"mode": proj_mode},
+                        base=self.base,
+                    )
+                )
+                self.assertEqual(refused.status, "refused")
+                self.assertEqual(refused.reason_code, "admitted_downgrade_forbidden")
+                self.assertEqual(refused.exit_code, 1)
+                self.assertEqual(refused.requested_mode, "enabled")
+                self.assertFalse(refused.allowed_effects.import_core)
+
+        # RS-9A9576: Untrusted project/native layers cannot widen cache retention when caching is disabled.
+        offline_profile = {
+            "schema": "sensei.activation/1",
+            "defaults": {"mode": "preview"},
+        }
+        for key, value in (("max_cache_bytes", 1024), ("max_cache_age_seconds", 60)):
+            with self.subTest(untrusted_cache_retention=key):
+                with self.assertRaisesRegex(ActivationError, "^cache_widening_refused$"):
+                    resolve_activation(
+                        ActivationRequest(
+                            product="code-sensei",
+                            workflow="staged",
+                            profile_document=offline_profile,
+                            project_restrictions={"limits": {key: value}},
+                            base=self.base,
+                        )
+                    )
+
+        # RS-9F0D0E: Conflicting reference aliases across layers raise ambiguous_alias.
+        (self.profile_dir / "a.json").write_text("{}", encoding="utf-8")
+        (self.profile_dir / "b.json").write_text("{}", encoding="utf-8")
+        conflict_profile = {
+            "schema": "sensei.activation/1",
+            "defaults": {"mode": "preview"},
+            "references": {"policy_ref": "a.json"},
+            "products": {"code-sensei": {"references": {"policy_ref": "b.json"}}},
+        }
+        with self.assertRaisesRegex(ActivationError, "^ambiguous_alias$"):
+            resolve_activation(
+                ActivationRequest(
+                    product="code-sensei",
+                    workflow="staged",
+                    profile_document=conflict_profile,
+                    base=self.profile_dir,
+                )
+            )
+
     def test_malformed_duplicate_unknown_and_untrusted_references_rejected_without_side_effects(self):
         outside = self.base / "outside.json"
         outside.write_text("{}", encoding="utf-8")

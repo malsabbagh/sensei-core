@@ -217,18 +217,28 @@ class En04ManagedIndexTests(unittest.TestCase):
         )
         self.assertIn(unsupported.outcome, MANAGED_OUTCOMES)
 
-        # Expired entry under tighter caller max_age_seconds holds as stale without allow_refresh.
+        # Expired entry under tighter caller max_age_seconds holds as stale without allow_refresh,
+        # and refreshes cleanly when allow_refresh=True (RS-2764A0).
         full_res = mgr.resolve(self._scope())
         entry = self.cache_parent / store._DIRECTORY / full_res.partition_key / "index.json"
+        self.assertTrue(entry.is_file())
         old_time = int(entry.stat().st_mtime) - 120
         os.utime(entry, (old_time, old_time))
         expired_hold = mgr.resolve(self._scope(), allow_refresh=False)
         self.assertEqual((expired_hold.status, expired_hold.outcome, expired_hold.reason_code), ("hold", "stale", "cache_expired"))
+        recovered_caller = mgr.resolve(self._scope(), allow_refresh=True)
+        self.assertEqual((recovered_caller.status, recovered_caller.outcome), ("ok", "incremental"))
+        self.assertEqual(recovered_caller.graph_digest, full_res.graph_digest)
+        self.assertEqual(mgr.resolve(self._scope()).outcome, "warm")
 
-        # Store-level expiry (30+ days) also holds as stale without allow_refresh.
+        # Store-level expiry (30+ days) holds without allow_refresh and refreshes cleanly with allow_refresh=True.
         os.utime(entry, (1, 1))
         store_expired = mgr.resolve(self._scope(), allow_refresh=False)
         self.assertEqual((store_expired.status, store_expired.outcome, store_expired.reason_code), ("hold", "stale", "cache_expired"))
+        recovered_store = mgr.resolve(self._scope(), allow_refresh=True)
+        self.assertEqual((recovered_store.status, recovered_store.outcome), ("ok", "incremental"))
+        self.assertEqual(recovered_store.graph_digest, full_res.graph_digest)
+        self.assertEqual(mgr.resolve(self._scope()).outcome, "warm")
 
     def test_concurrent_builders_and_interrupted_publication_never_expose_partial_record(self):
         mgr = self._manager()
@@ -252,9 +262,14 @@ class En04ManagedIndexTests(unittest.TestCase):
             writer = pool.submit(mgr.resolve, scope, rebuild=True, fail_on_busy=True)
             try:
                 self.assertTrue(waiting.wait(5))
-                # Concurrent reader while writer holds lock gets clean hold, never partial bytes
+                # Concurrent reader with fail_on_busy=True gets clean hold, never partial bytes
                 busy = mgr.resolve(scope, fail_on_busy=True)
                 self.assertEqual((busy.status, busy.reason_code), ("hold", "cache_busy"))
+                # Concurrent reader with fail_on_busy=False falls back cleanly to in-memory graph (RS-B6FF97)
+                fallback = mgr.resolve(scope, fail_on_busy=False)
+                self.assertEqual((fallback.status, fallback.outcome, fallback.reason_code), ("ok", "no_cache", "cache_busy"))
+                self.assertFalse(fallback.effects_occurred)
+                self.assertEqual(fallback.graph_digest, initial.graph_digest)
                 self.assertEqual(entry.read_bytes(), published_bytes)
             finally:
                 release.set()
@@ -301,7 +316,7 @@ class En04ManagedIndexTests(unittest.TestCase):
 
     def test_managed_cli_resolve_revoke_and_evict(self):
         repo_root = Path(__file__).resolve().parents[1]
-        env = {"PYTHONPATH": str(repo_root / "src")}
+        env = {"PYTHONPATH": str(repo_root / "src"), "PATH": os.environ.get("PATH", "")}
         base_args = [
             sys.executable, "-B", "-m", "sensei_core", "knowledge", "managed",
         ]

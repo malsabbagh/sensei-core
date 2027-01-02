@@ -735,12 +735,16 @@ def allowed_effects_for(
     if effective_mode == "preview":
         return AllowedEffects(import_core=True)
     if effective_mode == "enabled":
-        uses_network = limits.allow_network and route_class == "api"
-        can_reserve = limits.budget_units > 0 and route_class != "offline"
+        route_allowed = route_class in limits.allowed_routes
+        uses_network = route_allowed and limits.allow_network and route_class == "api"
+        can_reserve = route_allowed and limits.budget_units > 0 and route_class != "offline"
+        can_dispatch = route_allowed and can_reserve and (
+            (route_class == "api" and limits.allow_network) or route_class == "native_cli"
+        )
         return AllowedEffects(
             import_core=True,
             network=uses_network,
-            model_dispatch=uses_network and can_reserve,
+            model_dispatch=can_dispatch,
             tool_execution=False,
             workspace_write=False,
             journal_mutation=False,

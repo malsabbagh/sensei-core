@@ -497,10 +497,31 @@ def _apply_limits(
                 state[key] = previous and value
             sources[key].append(source_name)
         elif key in ("max_cache_bytes", "max_cache_age_seconds"):
-            if previous is not None and value > previous:
-                raise ActivationError("cache_widening_refused", field=key)
-            state[key] = value if previous is None else min(previous, value)
+            default_cap = (
+                DEFAULT_MAX_CACHE_BYTES
+                if key == "max_cache_bytes"
+                else DEFAULT_MAX_CACHE_AGE_SECONDS
+            )
+            if previous is None:
+                if is_untrusted_or_native:
+                    ceiling = default_cap if state["cache_enabled"] is True else 0
+                    if value > ceiling:
+                        raise ActivationError("cache_widening_refused", field=key)
+                    state[key] = min(ceiling, value)
+                else:
+                    state[key] = value
+            else:
+                if value > previous:
+                    raise ActivationError("cache_widening_refused", field=key)
+                state[key] = min(previous, value)
             sources[key].append(source_name)
+
+
+def _merge_references(resolved_refs: dict[str, Path], incoming: dict[str, Path]) -> None:
+    for alias, target in incoming.items():
+        if alias in resolved_refs and resolved_refs[alias] != target:
+            raise ActivationError("ambiguous_alias", field="references")
+        resolved_refs[alias] = target
 
 
 def _finalize_resolution(
@@ -623,7 +644,7 @@ def resolve_activation(request: ActivationRequest) -> ActivationResolution:
             protections.update(defaults_layer["required_protections"])
             sources["required_protections"].append("profile.defaults")
         profile_caps.extend(defaults_layer.get("capabilities", ()))
-        resolved_refs.update(profile_data.get("references", {}))
+        _merge_references(resolved_refs, profile_data.get("references", {}))
 
         product_layer = profile_data["products"].get(request.product)
         if product_layer is not None:
@@ -644,7 +665,7 @@ def resolve_activation(request: ActivationRequest) -> ActivationResolution:
                 protections.update(product_layer["required_protections"])
                 sources["required_protections"].append("profile.product")
             profile_caps.extend(product_layer.get("capabilities", ()))
-            resolved_refs.update(product_layer.get("references", {}))
+            _merge_references(resolved_refs, product_layer.get("references", {}))
 
             workflow_layer = product_layer.get("workflows", {}).get(request.workflow)
             if workflow_layer is not None:
@@ -665,7 +686,7 @@ def resolve_activation(request: ActivationRequest) -> ActivationResolution:
                     protections.update(workflow_layer["required_protections"])
                     sources["required_protections"].append("profile.workflow")
                 profile_caps.extend(workflow_layer.get("capabilities", ()))
-                resolved_refs.update(workflow_layer.get("references", {}))
+                _merge_references(resolved_refs, workflow_layer.get("references", {}))
 
     # 2. Explicit invocation layer
     if request.requested_mode is not None:
@@ -700,7 +721,12 @@ def resolve_activation(request: ActivationRequest) -> ActivationResolution:
             protections.update(inv_prots)
             sources["required_protections"].append("invocation")
 
+    # Capture trusted mode before applying untrusted project/native narrowing layers.
+    trusted_mode = effective_mode
+
     # Apply offline, zero-budget, standard-privacy defaults before untrusted project/native narrowing.
+    # Leave cache retention ceilings unset here so untrusted layers cannot widen retention above 0
+    # when caching was not enabled by a trusted layer.
     defaults_map = {
         "allow_network": False,
         "budget_units": 0,
@@ -708,8 +734,6 @@ def resolve_activation(request: ActivationRequest) -> ActivationResolution:
         "read_roots": (),
         "allowed_routes": ("offline",),
         "cache_enabled": False,
-        "max_cache_bytes": DEFAULT_MAX_CACHE_BYTES,
-        "max_cache_age_seconds": DEFAULT_MAX_CACHE_AGE_SECONDS,
     }
     for key, fallback in defaults_map.items():
         if limit_state[key] is None:
@@ -778,6 +802,15 @@ def resolve_activation(request: ActivationRequest) -> ActivationResolution:
             protections.update(native_prots)
             sources["required_protections"].append("native")
 
+    for key, fallback in (
+        ("max_cache_bytes", DEFAULT_MAX_CACHE_BYTES),
+        ("max_cache_age_seconds", DEFAULT_MAX_CACHE_AGE_SECONDS),
+    ):
+        if limit_state[key] is None:
+            limit_state[key] = fallback
+            if not sources[key]:
+                sources[key].append("default")
+
     resolved_limits = ResolvedLimits(
         allow_network=limit_state["allow_network"],
         budget_units=limit_state["budget_units"],
@@ -790,10 +823,13 @@ def resolve_activation(request: ActivationRequest) -> ActivationResolution:
         required_protections=tuple(sorted(protections)),
     )
 
-    requested_mode_effective = request.requested_mode or effective_mode
+    requested_mode_effective = request.requested_mode or trusted_mode
 
-    # 5. Forbid downgrading an already-admitted protected job
-    if request.admitted_mode is not None and _MODE_RANK[effective_mode] < _MODE_RANK[request.admitted_mode]:
+    # 5. Forbid downgrading an already-admitted protected job via trusted OR untrusted project layers.
+    if request.admitted_mode is not None and (
+        _MODE_RANK[trusted_mode] < _MODE_RANK[request.admitted_mode]
+        or _MODE_RANK[effective_mode] < _MODE_RANK[request.admitted_mode]
+    ):
         compat = CompatibilityResult(
             status="not_required" if effective_mode == "standalone" else "compatible",
             reason_code="ok",

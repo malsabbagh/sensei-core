@@ -51,6 +51,22 @@ class En03ActivationDiagnosticsTests(unittest.TestCase):
         self.assertIn(f"coverage: {doc['coverage']}", human)
         self.assertIn(f"cache_decision: {doc['cache_decision']}", human)
         self.assertIn(f"budget_state: {doc['budget_state']}", human)
+        self.assertIn(f"capability_digest: {doc['capability_digest'] or 'none'}", human)
+        compat = doc["adapter_compatibility"]
+        self.assertIn(
+            f"adapter_compatibility: status={compat['status']} adapter={compat['adapter_kind']} "
+            f"hooks_verified={str(compat['hooks_verified']).lower()} reason={compat['reason_code']}",
+            human,
+        )
+        limits = doc["effective_limits"]
+        self.assertIn(
+            f"limits: allow_network={str(limits['allow_network']).lower()} "
+            f"budget_units={limits['budget_units']} privacy={limits['privacy']} "
+            f"read_roots={limits['read_roots_count']} "
+            f"routes={','.join(limits['allowed_routes']) or 'none'} "
+            f"cache_enabled={str(limits['cache_enabled']).lower()}",
+            human,
+        )
         self.assertIn("authorization_granted: false", human)
         self.assertIn("effects_occurred: false", human)
         self.assertIn(f"next_action: {doc['next_action']}", human)

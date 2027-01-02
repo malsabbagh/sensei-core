@@ -576,7 +576,7 @@ def resolve_managed_projection(
                     records = {"snapshots": [], "syntax": {}}
                 else:
                     if published is not None and (time() - published) >= max_age:
-                        if not options.allow_refresh:
+                        if not options.allow_refresh and not options.rebuild:
                             return _hold(
                                 "stale",
                                 "cache_expired",
@@ -587,7 +587,7 @@ def resolve_managed_projection(
                         graph = None
                         miss_reason = "cache_expired"
                     elif size > max_bytes:
-                        if not options.allow_refresh:
+                        if not options.allow_refresh and not options.rebuild:
                             return _hold(
                                 "stale",
                                 "cache_capacity",
@@ -656,6 +656,7 @@ def resolve_managed_projection(
             )
 
             try:
+                # Privacy screening runs inside `_index_store.publish` before any staging file is opened.
                 stored_size = _persist(fd, request, graph, syntax, records["snapshots"], scope.policy)
             except privacy.PrivacyError:
                 return _hold(
@@ -680,8 +681,10 @@ def resolve_managed_projection(
                     cache_decision="stale",
                 )
             _, _, new_published = store.read(fd, schema=_SCHEMA, key=request.identity)
+            recovered_stale = miss_reason in ("cache_expired", "cache_capacity")
             is_incremental = bool(
-                (options.allow_refresh and (has_prior_snapshots or base_request is not None))
+                options.allow_refresh
+                and (has_prior_snapshots or base_request is not None or recovered_stale)
             )
             outcome = "incremental" if is_incremental else "cold"
             reason = "incremental_refresh" if is_incremental else (
@@ -708,12 +711,16 @@ def resolve_managed_projection(
             )
     except store.CacheMiss as exc:
         reason = str(exc)
-        if reason == "cache_unsupported":
+        if reason in ("cache_unsupported", "unsafe_cache", "workspace_cache_opt_in_required"):
             return _hold("unsupported", reason, role=request.role, partition_key=request.identity)
-        if reason in ("cache_busy", "cache_unavailable", "unsafe_cache", "workspace_cache_opt_in_required"):
-            if options.fail_on_busy or reason in ("unsafe_cache", "workspace_cache_opt_in_required", "cache_busy"):
-                return _hold("stale" if reason == "cache_busy" else "unsupported", reason, role=request.role, partition_key=request.identity)
-        # Safe fallback to in-memory graph when transient storage error occurs without corruption.
+        if reason in ("cache_busy", "cache_unavailable") and options.fail_on_busy:
+            return _hold(
+                "stale" if reason == "cache_busy" else "unsupported",
+                reason,
+                role=request.role,
+                partition_key=request.identity,
+            )
+        # Safe fallback to in-memory graph when fail_on_busy=False on transient lock/storage miss.
         syntax = _Syntax({})
         graph = _build(request, syntax)
         reads = {
@@ -951,6 +958,9 @@ def _run_managed_cli(args) -> int:
         return 0 if result.status == "ok" else 1
     except (IndexError, privacy.PrivacyError) as exc:
         print(json.dumps({"status": "refused", "reason_code": str(exc)}, sort_keys=True))
+        return 1
+    except (TypeError, ValueError, OSError):
+        print(json.dumps({"status": "refused", "reason_code": "invalid_scope"}, sort_keys=True))
         return 1
 
 
