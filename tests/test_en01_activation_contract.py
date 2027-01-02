@@ -158,6 +158,13 @@ class En01ActivationContractTests(unittest.TestCase):
         })
         self.assertEqual(rest, ["--json", "subcmd"])
 
+        # RS-88904C: `--` terminates activation flag parsing; trailing tokens remain verbatim.
+        parsed_term, rest_term = parse_activation_flags([
+            "--core-mode", "preview", "--", "--core-mode", "enabled", "pos"
+        ])
+        self.assertEqual(parsed_term["core_mode"], "preview")
+        self.assertEqual(rest_term, ["--", "--core-mode", "enabled", "pos"])
+
         for bad_argv, expected_reason in (
             (["--core-mode", "preview", "--core-mode", "enabled"], "ambiguous_alias"),
             (["--core-profile", "a.json", "--core-profile", "b.json"], "ambiguous_alias"),

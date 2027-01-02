@@ -256,7 +256,9 @@ class En02ActivationProfileTests(unittest.TestCase):
                 self.assertEqual(refused.requested_mode, "enabled")
                 self.assertFalse(refused.allowed_effects.import_core)
 
-        # RS-9A9576: Untrusted project/native layers cannot widen cache retention when caching is disabled.
+        # RS-9A9576 / RS-945203: Untrusted project/native layers cannot widen cache retention when
+        # caching is disabled, and when caching IS enabled without explicit retention keys the
+        # ceiling pins to the default so untrusted layers can only strictly narrow it.
         offline_profile = {
             "schema": "sensei.activation/1",
             "defaults": {"mode": "preview"},
@@ -273,6 +275,34 @@ class En02ActivationProfileTests(unittest.TestCase):
                             base=self.base,
                         )
                     )
+
+        cache_on_default_retention = {
+            "schema": "sensei.activation/1",
+            "defaults": {"mode": "preview", "limits": {"cache_enabled": True}},
+        }
+        narrowed_ret = resolve_activation(
+            ActivationRequest(
+                product="code-sensei",
+                workflow="staged",
+                profile_document=cache_on_default_retention,
+                project_restrictions={"limits": {"max_cache_bytes": 1048576, "max_cache_age_seconds": 300}},
+                base=self.base,
+            )
+        )
+        self.assertEqual(narrowed_ret.limits.max_cache_bytes, 1048576)
+        self.assertEqual(narrowed_ret.limits.max_cache_age_seconds, 300)
+        self.assertEqual(dict(narrowed_ret.origins)["max_cache_bytes"], ("default", "project"))
+        with self.assertRaisesRegex(ActivationError, "^cache_widening_refused$"):
+            resolve_activation(
+                ActivationRequest(
+                    product="code-sensei",
+                    workflow="staged",
+                    profile_document=cache_on_default_retention,
+                    project_restrictions={"limits": {"max_cache_bytes": 65536}},
+                    native_limits={"limits": {"max_cache_bytes": 131072}},
+                    base=self.base,
+                )
+            )
 
         # RS-9F0D0E: Conflicting reference aliases across layers raise ambiguous_alias.
         (self.profile_dir / "a.json").write_text("{}", encoding="utf-8")

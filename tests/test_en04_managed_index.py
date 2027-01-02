@@ -240,6 +240,42 @@ class En04ManagedIndexTests(unittest.TestCase):
         self.assertEqual(recovered_store.graph_digest, full_res.graph_digest)
         self.assertEqual(mgr.resolve(self._scope()).outcome, "warm")
 
+        # RS-F5372D: Non-transient CacheMiss (e.g. cache_corrupt bubbling out) must fail closed as hold.
+        with patch.object(store, "partition", side_effect=store.CacheMiss("cache_corrupt")):
+            corrupt_hold = mgr.resolve(self._scope(), fail_on_busy=False)
+        self.assertEqual(
+            (corrupt_hold.status, corrupt_hold.outcome, corrupt_hold.reason_code, corrupt_hold.effects_occurred),
+            ("hold", "stale", "cache_corrupt", False),
+        )
+
+        # RS-7C5A39: Privacy refusal screens BEFORE staging any file; zero files written or staged.
+        secret_repo = self.root / "secret_repo"
+        secret_sym = "ghp_" + "x" * 24
+        secret_pin = _create(secret_repo, {"sample.py": f"def {secret_sym}(): return 1\n".encode()})
+        secret_scope = ManagedScope(
+            repository=secret_repo,
+            commit=secret_pin[0],
+            tree=secret_pin[1],
+            grant=Grant("local-user", "secret-demo", "e" * 64, ("sample.py",)),
+            role="reviewer",
+        )
+        with patch.object(store, "publish", side_effect=AssertionError("publish must not run on privacy refusal")):
+            priv_hold = mgr.resolve(secret_scope)
+        self.assertEqual(
+            (priv_hold.status, priv_hold.outcome, priv_hold.reason_code, priv_hold.effects_occurred),
+            ("hold", "revoked", "privacy_refused", False),
+        )
+        self.assertEqual(priv_hold.report["observed_reads"]["cache_writes"], 0)
+        part_dir = self.cache_parent / store._DIRECTORY / priv_hold.partition_key
+        if part_dir.exists():
+            self.assertEqual(list(part_dir.iterdir()), [])
+
+        # RS-4C1990: revoke_managed_scope includes partition_key on hold payloads.
+        bad_ver_revoke = mgr.revoke(self._scope(expected_extractor_version=999))
+        self.assertEqual(bad_ver_revoke["status"], "hold")
+        self.assertIn("partition_key", bad_ver_revoke)
+        self.assertIsNone(bad_ver_revoke["partition_key"])
+
     def test_concurrent_builders_and_interrupted_publication_never_expose_partial_record(self):
         mgr = self._manager()
         scope = self._scope()

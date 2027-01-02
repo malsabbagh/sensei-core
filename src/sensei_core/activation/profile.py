@@ -497,17 +497,11 @@ def _apply_limits(
                 state[key] = previous and value
             sources[key].append(source_name)
         elif key in ("max_cache_bytes", "max_cache_age_seconds"):
-            default_cap = (
-                DEFAULT_MAX_CACHE_BYTES
-                if key == "max_cache_bytes"
-                else DEFAULT_MAX_CACHE_AGE_SECONDS
-            )
             if previous is None:
                 if is_untrusted_or_native:
-                    ceiling = default_cap if state["cache_enabled"] is True else 0
-                    if value > ceiling:
+                    if value > 0:
                         raise ActivationError("cache_widening_refused", field=key)
-                    state[key] = min(ceiling, value)
+                    state[key] = 0
                 else:
                     state[key] = value
             else:
@@ -725,8 +719,9 @@ def resolve_activation(request: ActivationRequest) -> ActivationResolution:
     trusted_mode = effective_mode
 
     # Apply offline, zero-budget, standard-privacy defaults before untrusted project/native narrowing.
-    # Leave cache retention ceilings unset here so untrusted layers cannot widen retention above 0
-    # when caching was not enabled by a trusted layer.
+    # When a trusted layer enabled caching without explicit retention ceilings, pin those ceilings
+    # to the safe defaults now so untrusted/native layers can only strictly narrow them.
+    # When caching remains disabled, leave retention unset so untrusted layers cannot set non-zero caps.
     defaults_map = {
         "allow_network": False,
         "budget_units": 0,
@@ -740,6 +735,15 @@ def resolve_activation(request: ActivationRequest) -> ActivationResolution:
             limit_state[key] = fallback
             if not sources[key]:
                 sources[key].append("default")
+    if limit_state["cache_enabled"] is True:
+        for key, fallback in (
+            ("max_cache_bytes", DEFAULT_MAX_CACHE_BYTES),
+            ("max_cache_age_seconds", DEFAULT_MAX_CACHE_AGE_SECONDS),
+        ):
+            if limit_state[key] is None:
+                limit_state[key] = fallback
+                if not sources[key]:
+                    sources[key].append("default")
 
     # 3. Untrusted project restrictions (can only narrow; never widen rights, mode, or supply routes)
     if request.project_restrictions is not None:

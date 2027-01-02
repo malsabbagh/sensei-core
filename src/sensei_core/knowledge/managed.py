@@ -36,6 +36,7 @@ from .index import (
     _build,
     _persist,
     _records,
+    _screen,
     _Syntax,
 )
 
@@ -656,7 +657,25 @@ def resolve_managed_projection(
             )
 
             try:
-                # Privacy screening runs inside `_index_store.publish` before any staging file is opened.
+                # Screen the candidate persistence payload explicitly BEFORE opening or staging any file.
+                candidate_body = graph.to_dict()
+                del candidate_body["identity"], candidate_body["snapshot"]["commit"]
+                used_keys = sorted((syntax.reads.keys() | syntax.writes.keys()) & syntax.keys())
+                _screen(
+                    {
+                        "snapshots": [
+                            {
+                                "commit": request.commit,
+                                "tree": request.tree,
+                                "inventory": request.inventory_digest,
+                                "uses": used_keys,
+                                "graph": candidate_body,
+                            }
+                        ],
+                        "syntax": {key: syntax[key] for key in used_keys},
+                    },
+                    scope.policy,
+                )
                 stored_size = _persist(fd, request, graph, syntax, records["snapshots"], scope.policy)
             except privacy.PrivacyError:
                 return _hold(
@@ -711,37 +730,36 @@ def resolve_managed_projection(
             )
     except store.CacheMiss as exc:
         reason = str(exc)
-        if reason in ("cache_unsupported", "unsafe_cache", "workspace_cache_opt_in_required"):
-            return _hold("unsupported", reason, role=request.role, partition_key=request.identity)
-        if reason in ("cache_busy", "cache_unavailable") and options.fail_on_busy:
-            return _hold(
-                "stale" if reason == "cache_busy" else "unsupported",
-                reason,
-                role=request.role,
-                partition_key=request.identity,
+        if reason in ("cache_busy", "cache_unavailable") and not options.fail_on_busy:
+            # Safe fallback to in-memory graph ONLY for explicitly transient lock/storage misses.
+            syntax = _Syntax({})
+            graph = _build(request, syntax)
+            reads = {
+                "cache_reads": 0,
+                "cache_writes": 0,
+                "files_read": len(graph.files),
+                **syntax.counters(),
+            }
+            return _ok_result(
+                outcome="no_cache",
+                reason_code=reason,
+                cache_decision="no_cache",
+                graph=graph,
+                request=request,
+                impact=None,
+                bytes_stored=0,
+                published_at=None,
+                observed_reads=reads,
+                effects_occurred=False,
+                require_complete=options.require_complete,
             )
-        # Safe fallback to in-memory graph when fail_on_busy=False on transient lock/storage miss.
-        syntax = _Syntax({})
-        graph = _build(request, syntax)
-        reads = {
-            "cache_reads": 0,
-            "cache_writes": 0,
-            "files_read": len(graph.files),
-            **syntax.counters(),
-        }
-        return _ok_result(
-            outcome="no_cache",
-            reason_code=reason,
-            cache_decision="no_cache",
-            graph=graph,
-            request=request,
-            impact=None,
-            bytes_stored=0,
-            published_at=None,
-            observed_reads=reads,
-            effects_occurred=False,
-            require_complete=options.require_complete,
+        # Fail closed for all non-transient or fail_on_busy misses (corruption, capacity, expiry, unsafe, unsupported).
+        hold_outcome = (
+            "stale"
+            if reason in ("cache_busy", "cache_expired", "cache_capacity", "cache_corrupt")
+            else "unsupported"
         )
+        return _hold(hold_outcome, reason, role=request.role, partition_key=request.identity)
 
 
 def _try_read_base(fd, base_request: _VerifiedManagedRequest):
@@ -784,6 +802,7 @@ def revoke_managed_scope(
             "status": "hold",
             "outcome": early_outcome or "unsupported",
             "reason_code": early_reason or "unsupported_version",
+            "partition_key": None,
             "removed_entries": 0,
             "removed_bytes": 0,
             "receipts_preserved": True,
@@ -814,6 +833,7 @@ def revoke_managed_scope(
                 "status": "hold",
                 "outcome": "unsupported",
                 "reason_code": str(exc),
+                "partition_key": request.identity,
                 "removed_entries": 0,
                 "removed_bytes": 0,
                 "receipts_preserved": True,
