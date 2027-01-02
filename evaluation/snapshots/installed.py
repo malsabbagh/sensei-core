@@ -17,6 +17,10 @@ class InvalidBuildPins(ValueError):
     """Missing or malformed build pins for the installed probes."""
 
 
+class SharedExportFailure(ValueError):
+    """Operator-safe refusal code propagated from shared projection export."""
+
+
 def check(condition):
     if not condition:
         raise ValueError("installed verification failed")
@@ -105,9 +109,12 @@ def run(builds, wheels, *, export_dir=None):
     except EvidenceError:
         raise InvalidBuildPins from None
     compare_mod = _load_compare() if export_dir is not None else None
-    final_export_target = (
-        compare_mod.prepare_export_target(export_dir) if compare_mod is not None else None
-    )
+    try:
+        final_export_target = (
+            compare_mod.prepare_export_target(export_dir) if compare_mod is not None else None
+        )
+    except compare_mod.SharedProjectionExportError as error:
+        raise SharedExportFailure(str(error)) from None
     check(set(wheels) == set(DISTRIBUTIONS))
     verified = evaluate(doc, wheels=wheels)
     check(all(row["status"] == "wheel_verified" for row in verified["builds"].values()))
@@ -115,7 +122,10 @@ def run(builds, wheels, *, export_dir=None):
 
     stage_ctx = None
     if final_export_target is not None:
-        final_export_target = compare_mod.prepare_export_target(export_dir, create_parent=True)
+        try:
+            final_export_target = compare_mod.prepare_export_target(export_dir, create_parent=True)
+        except compare_mod.SharedProjectionExportError as error:
+            raise SharedExportFailure(str(error)) from None
         stage_ctx = TemporaryDirectory(
             prefix=f".{final_export_target.name}.installed-",
             dir=final_export_target.parent,
@@ -143,7 +153,10 @@ def run(builds, wheels, *, export_dir=None):
         }
         export_manifest = None
         if staged_export is not None:
-            loaded = compare_mod.load_shared_projection_export(staged_export)
+            try:
+                loaded = compare_mod.load_shared_projection_export(staged_export)
+            except compare_mod.SharedProjectionExportError as error:
+                raise SharedExportFailure(str(error)) from None
             check(
                 loaded["manifest"]["snapshot_digest"] == shared["snapshot_digest"]
                 and loaded["manifest"]["policy_digest"] == shared["policy_digest"]
@@ -167,7 +180,10 @@ def run(builds, wheels, *, export_dir=None):
         # Receipt, recovery, platform and vendor proofs must be supplied separately.
         check(matrix["decision"] == "hold")
         if final_export_target is not None and staged_export is not None:
-            compare_mod.prepare_export_target(final_export_target)
+            try:
+                compare_mod.prepare_export_target(final_export_target)
+            except compare_mod.SharedProjectionExportError as error:
+                raise SharedExportFailure(str(error)) from None
             os.replace(staged_export, final_export_target)
     finally:
         if stage_ctx is not None:
@@ -212,6 +228,8 @@ def main(argv=None):
         result = run(builds, paths, export_dir=args.export_dir)
     except InvalidBuildPins:
         reason = "invalid_build_pins"
+    except SharedExportFailure as error:
+        reason = str(error)
     except (
         ValueError,
         TypeError,
@@ -220,11 +238,8 @@ def main(argv=None):
         PackageNotFoundError,
         ImportError,
         subprocess.SubprocessError,
-    ) as error:
-        if type(error).__name__ == "SharedProjectionExportError":
-            reason = str(error)
-        else:
-            reason = "installed_verification_failed"
+    ):
+        reason = "installed_verification_failed"
     else:
         print(json.dumps(result, sort_keys=True))
         return 0

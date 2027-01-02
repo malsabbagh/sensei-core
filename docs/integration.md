@@ -166,9 +166,10 @@ top-level `decision`, `shared_provenance`, `measured_regressions`,
 - **Unified gates:** installed eligibility requires all five verified wheels,
   all four bound product proofs (exact original bytes, build, projection and
   row digests), the verified single-extraction four-reader projection,
-  `shared_provenance_verified` across products (identical `repositories` and
-  `candidate` pins per scenario), complete required targets (including both
-  `linux` and `macos` for `code-sensei`) with all eight scenarios, zero
+  `shared_provenance_verified` across products (identical `repositories`,
+  `candidate` and `policy` pins per scenario), complete required targets
+  (including both `linux` and `macos` for `code-sensei`) with all eight
+  scenarios, zero
   quality or measured regressions, complete required paired measurements, and
   at least one measured gain per target.
 - **Section 8 measurement and regression rules:** any measured regression

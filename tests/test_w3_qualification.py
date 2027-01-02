@@ -250,6 +250,7 @@ class SharedScenarioAndComposeTests(unittest.TestCase):
             "single_platform_code_proof_missing_linux",
             "single_platform_code_proof_missing_macos",
             "mixed_candidate_cross_product",
+            "mixed_policy_cross_product",
         )
 
         for case in cases:
@@ -340,6 +341,16 @@ class SharedScenarioAndComposeTests(unittest.TestCase):
                         rows, proofs["qa-sensei"],
                         mut_dir / "rows.json", mut_dir / "proof.json",
                     )
+                elif case == "mixed_policy_cross_product":
+                    target_product = "qa-sensei"
+                    rows = json.loads(row_files["qa-sensei"].read_text(encoding="utf-8"))
+                    rows[0]["inputs"]["policy"] = "c" * 64
+                    for mode in ("standalone", "integrated"):
+                        rows[0][mode]["input_digest"] = digest(rows[0]["inputs"])
+                    row_files["qa-sensei"], proofs["qa-sensei"] = _resign_product(
+                        rows, proofs["qa-sensei"],
+                        mut_dir / "rows.json", mut_dir / "proof.json",
+                    )
 
                 out = self._run_compose_and_cli(
                     work_dir=case_dir,
@@ -401,6 +412,17 @@ class SharedScenarioAndComposeTests(unittest.TestCase):
                         "cross_product_candidate_mismatch",
                     )
                     self.assertEqual(t["status"], "hold")
+                elif case == "mixed_policy_cross_product":
+                    self.assertEqual(
+                        report["shared_provenance"]["status"],
+                        "cross_product_policy_mismatch",
+                    )
+                    self.assertIn("shared_provenance:cross_product_policy_mismatch", report["hold_reasons"])
+                    self.assertEqual(t["status"], "hold")
+                    with self.assertRaisesRegex(EvidenceError, "^cross_product_policy_mismatch$"):
+                        verify_shared_provenance(
+                            json.loads(out["evidence_out"].read_text(encoding="utf-8"))
+                        )
 
     def test_positive_control_and_executable_relative_rerun_from_fresh_directory(self):
         pkg = self.base / "eligible-pkg"

@@ -205,7 +205,7 @@ def _projection(projection):
 
 
 def evaluate_shared_provenance(document, *, required_products=PRODUCTS):
-    """Evaluate cross-product source and candidate identity agreement without raising."""
+    """Evaluate cross-product source, candidate, and policy identity agreement without raising."""
     target_keys = {target_key(t) for t in document["targets"]}
     target_products = {t[0] for t in target_keys}
     expected_products = set(required_products) | target_products
@@ -234,15 +234,25 @@ def evaluate_shared_provenance(document, *, required_products=PRODUCTS):
             first = rows[0]
             expected_repos = first["inputs"]["repositories"]
             expected_candidate = first["inputs"]["candidate"]
-            divergent = [
+            expected_policy = first["inputs"]["policy"]
+            candidate_divergent = [
                 row for row in rows[1:]
                 if row["inputs"]["repositories"] != expected_repos
                 or row["inputs"]["candidate"] != expected_candidate
             ]
-            if divergent:
+            policy_divergent = [
+                row for row in rows[1:]
+                if row["inputs"]["policy"] != expected_policy
+            ]
+            if candidate_divergent or policy_divergent:
+                reason = (
+                    "cross_product_candidate_mismatch"
+                    if candidate_divergent
+                    else "cross_product_policy_mismatch"
+                )
                 mismatches.append({
                     "scenario": scenario,
-                    "reason": "cross_product_candidate_mismatch",
+                    "reason": reason,
                     "products": sorted(products_seen),
                 })
             scenarios[scenario] = {
@@ -254,7 +264,11 @@ def evaluate_shared_provenance(document, *, required_products=PRODUCTS):
             }
 
     if mismatches:
-        status = "cross_product_candidate_mismatch"
+        status = (
+            "cross_product_candidate_mismatch"
+            if any(m["reason"] == "cross_product_candidate_mismatch" for m in mismatches)
+            else "cross_product_policy_mismatch"
+        )
     elif incomplete:
         status = "cross_product_provenance_incomplete"
     else:
