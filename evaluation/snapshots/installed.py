@@ -76,7 +76,17 @@ def probe(name, *options):
     return json.loads(child.stdout)
 
 
-def run(builds, wheels):
+def _load_compare():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("_sensei_snapshots_compare", HERE / "compare.py")
+    check(spec is not None and spec.loader is not None)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def run(builds, wheels, *, export_dir=None):
     from integration import evaluate
     from integration.contract import DISTRIBUTIONS, PRODUCTS, SCHEMA, EvidenceError, validate_input
 
@@ -94,55 +104,93 @@ def run(builds, wheels):
         validate_input(doc)
     except EvidenceError:
         raise InvalidBuildPins from None
+    compare_mod = _load_compare() if export_dir is not None else None
+    final_export_target = (
+        compare_mod.prepare_export_target(export_dir) if compare_mod is not None else None
+    )
     check(set(wheels) == set(DISTRIBUTIONS))
     verified = evaluate(doc, wheels=wheels)
     check(all(row["status"] == "wheel_verified" for row in verified["builds"].values()))
     members = {name: check_members(name, wheels[name], builds[name]) for name in DISTRIBUTIONS}
-    checks = {}
-    for label, flags in (("snapshot", ()), ("shared", ("--single-repository",))):
-        witness = probe("compare.py", *flags)
-        check(
-            witness["passed"]
-            and all(witness["readers"][p].get("evidence") == "installed_offline" for p in PRODUCTS)
+
+    stage_ctx = None
+    if final_export_target is not None:
+        final_export_target = compare_mod.prepare_export_target(export_dir, create_parent=True)
+        stage_ctx = TemporaryDirectory(
+            prefix=f".{final_export_target.name}.installed-",
+            dir=final_export_target.parent,
         )
-        checks[label] = witness
-    shared = checks["shared"]
-    doc["projection"] = {
-        "snapshot_digest": shared["snapshot_digest"],
-        "extractions": shared["extractions"],
-        "readers": {p: shared["readers"][p]["results"]["allowed"] for p in PRODUCTS},
-        "evidence": "installed_offline",
-    }
-    checks["privacy"] = probe("check_privacy.py")
-    checks["privacy_corpus"] = probe("privacy_score.py")
-    checks["routes"] = probe("routes.py")
-    checks["static_retry"] = probe("retry_pilot.py")
-    checks["observed_retry"] = probe("qa_pilot.py", "--qualify-shared-candidate")
-    shared_candidate = checks["observed_retry"]["controls"]["service_only"]["shared_candidate"]
-    check(
-        shared_candidate["deployment"] == "hold"
-        and shared_candidate["numeric_static_join"] == "unverified"
-        and set(shared_candidate["readers"]) == set(PRODUCTS)
-        and all(row["allowed"] == "verified" for row in shared_candidate["readers"].values())
-    )
-    matrix = evaluate(doc, wheels=wheels)
-    check(matrix["projection"]["status"] == "projection_verified")
-    # Receipt, recovery, platform and vendor proofs must be supplied separately.
-    check(matrix["decision"] == "hold")
-    return {
+    try:
+        staged_export = Path(stage_ctx.name) / "export" if stage_ctx is not None else None
+        checks = {}
+        shared_flags = ("--single-repository",)
+        if staged_export is not None:
+            shared_flags = ("--single-repository", "--export-dir", str(staged_export))
+        for label, flags in (("snapshot", ()), ("shared", shared_flags)):
+            witness = probe("compare.py", *flags)
+            check(
+                witness["passed"]
+                and all(witness["readers"][p].get("evidence") == "installed_offline" for p in PRODUCTS)
+            )
+            checks[label] = witness
+        shared = checks["shared"]
+        check(shared["extractions"] == 1)
+        doc["projection"] = {
+            "snapshot_digest": shared["snapshot_digest"],
+            "extractions": shared["extractions"],
+            "readers": {p: shared["readers"][p]["results"]["allowed"] for p in PRODUCTS},
+            "evidence": "installed_offline",
+        }
+        export_manifest = None
+        if staged_export is not None:
+            loaded = compare_mod.load_shared_projection_export(staged_export)
+            check(
+                loaded["manifest"]["snapshot_digest"] == shared["snapshot_digest"]
+                and loaded["manifest"]["policy_digest"] == shared["policy_digest"]
+                and loaded["projection"] == doc["projection"]
+            )
+            export_manifest = loaded["manifest"]
+        checks["privacy"] = probe("check_privacy.py")
+        checks["privacy_corpus"] = probe("privacy_score.py")
+        checks["routes"] = probe("routes.py")
+        checks["static_retry"] = probe("retry_pilot.py")
+        checks["observed_retry"] = probe("qa_pilot.py", "--qualify-shared-candidate")
+        shared_candidate = checks["observed_retry"]["controls"]["service_only"]["shared_candidate"]
+        check(
+            shared_candidate["deployment"] == "hold"
+            and shared_candidate["numeric_static_join"] == "unverified"
+            and set(shared_candidate["readers"]) == set(PRODUCTS)
+            and all(row["allowed"] == "verified" for row in shared_candidate["readers"].values())
+        )
+        matrix = evaluate(doc, wheels=wheels)
+        check(matrix["projection"]["status"] == "projection_verified")
+        # Receipt, recovery, platform and vendor proofs must be supplied separately.
+        check(matrix["decision"] == "hold")
+        if final_export_target is not None and staged_export is not None:
+            compare_mod.prepare_export_target(final_export_target)
+            os.replace(staged_export, final_export_target)
+    finally:
+        if stage_ctx is not None:
+            stage_ctx.cleanup()
+
+    result = {
         "schema": "sensei.installed-probes/1",
         "passed": True,
         "verified_package_members": members,
         "checks": checks,
         "matrix": matrix,
     }
+    if export_manifest is not None:
+        result["export"] = export_manifest
+    return result
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--builds", required=True)
     parser.add_argument("--wheel", required=True, action="append", metavar="PRODUCT=FILE")
-    args = parser.parse_args()
+    parser.add_argument("--export-dir", type=Path, default=None)
+    args = parser.parse_args(argv)
     try:
         # The evaluator ships as a sibling source directory. Isolated mode does
         # not add it to sys.path, and the product wheels remain the import source.
@@ -161,7 +209,7 @@ def main():
             builds = read_document(args.builds)
         except EvidenceError:
             raise InvalidBuildPins from None
-        result = run(builds, paths)
+        result = run(builds, paths, export_dir=args.export_dir)
     except InvalidBuildPins:
         reason = "invalid_build_pins"
     except (
@@ -172,8 +220,11 @@ def main():
         PackageNotFoundError,
         ImportError,
         subprocess.SubprocessError,
-    ):
-        reason = "installed_verification_failed"
+    ) as error:
+        if type(error).__name__ == "SharedProjectionExportError":
+            reason = str(error)
+        else:
+            reason = "installed_verification_failed"
     else:
         print(json.dumps(result, sort_keys=True))
         return 0

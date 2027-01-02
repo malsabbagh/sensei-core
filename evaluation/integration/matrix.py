@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import shlex
 import stat
 import zipfile
 import zlib
@@ -32,6 +33,21 @@ from .contract import (
 
 WHEEL_LIMIT = 128 * 1024 * 1024
 WHEEL_METADATA_LIMIT = 256 * 1024
+REQUIRED_MEASURED_FIELDS = (
+    "parse_count",
+    "source_bytes",
+    "wire_bytes",
+    "work_units",
+    "usage_units",
+    "index_units",
+    "repair_count",
+)
+OPTIONAL_PAIRED_FIELDS = (
+    "wall_ms",
+    "peak_bytes",
+    "disk_bytes",
+    "first_attempt_success",
+)
 
 
 @contextmanager
@@ -127,6 +143,7 @@ def _proofs(doc, paths, wheels):
     results = {}
     for product in PRODUCTS:
         proof = None
+        pin_sha = doc["qualifications"].get(product)
         try:
             require(product in doc["qualifications"], "qualification_pin_missing")
             require(product in paths, "qualification_evidence_missing")
@@ -158,10 +175,20 @@ def _proofs(doc, paths, wheels):
                 "qualification_unsupported_route_conflict",
             )
         except EvidenceError as error:
-            results[product] = {"status": str(error), "qualification": QUALIFICATION[product]}
+            results[product] = {
+                "status": str(error),
+                "qualification": QUALIFICATION[product],
+                "proof_sha256": pin_sha,
+                "unsupported_routes": [],
+            }
         else:
             verified[product] = proof
-            results[product] = {"status": "qualification_bound", "qualification": QUALIFICATION[product]}
+            results[product] = {
+                "status": "qualification_bound",
+                "qualification": QUALIFICATION[product],
+                "proof_sha256": pin_sha,
+                "unsupported_routes": list(proof["unsupported_routes"]),
+            }
     return verified, results
 
 
@@ -175,6 +202,93 @@ def _projection(projection):
             "projection_" + projection["evidence"]
         )
     return "projection_reader_unverified"
+
+
+def evaluate_shared_provenance(document, *, required_products=PRODUCTS):
+    """Evaluate cross-product source and candidate identity agreement without raising."""
+    target_keys = {target_key(t) for t in document["targets"]}
+    target_products = {t[0] for t in target_keys}
+    expected_products = set(required_products) | target_products
+
+    rows_by_scenario = {name: [] for name in OUTCOMES}
+    for row in document["rows"]:
+        rows_by_scenario[row["scenario"]].append(row)
+
+    scenarios = {}
+    mismatches = []
+    incomplete = []
+    policy_digests = set()
+
+    if not target_keys or not (expected_products <= target_products):
+        incomplete.append("required_products_missing")
+
+    for scenario in OUTCOMES:
+        rows = rows_by_scenario[scenario]
+        observed_targets = {target_key(row) for row in rows}
+        products_seen = {row["product"] for row in rows}
+        scenario_policies = sorted({row["inputs"]["policy"] for row in rows})
+        policy_digests.update(scenario_policies)
+        if not rows or observed_targets != target_keys or products_seen != expected_products:
+            incomplete.append(scenario)
+        if rows:
+            first = rows[0]
+            expected_repos = first["inputs"]["repositories"]
+            expected_candidate = first["inputs"]["candidate"]
+            divergent = [
+                row for row in rows[1:]
+                if row["inputs"]["repositories"] != expected_repos
+                or row["inputs"]["candidate"] != expected_candidate
+            ]
+            if divergent:
+                mismatches.append({
+                    "scenario": scenario,
+                    "reason": "cross_product_candidate_mismatch",
+                    "products": sorted(products_seen),
+                })
+            scenarios[scenario] = {
+                "products": sorted(products_seen),
+                "repositories_digest": digest(expected_repos),
+                "candidate": expected_candidate,
+                "policy_digests": scenario_policies,
+                "row_count": len(rows),
+            }
+
+    if mismatches:
+        status = "cross_product_candidate_mismatch"
+    elif incomplete:
+        status = "cross_product_provenance_incomplete"
+    else:
+        status = "shared_provenance_verified"
+    return {
+        "status": status,
+        "scenarios": scenarios,
+        "mismatches": mismatches,
+        "incomplete_scenarios": incomplete,
+        "policy_digests": sorted(policy_digests),
+    }
+
+
+def summarize_regressions(targets_or_report):
+    """Enumerate every measured regression across all evaluated targets and cells."""
+    targets = (
+        targets_or_report["targets"]
+        if isinstance(targets_or_report, dict)
+        else targets_or_report
+    )
+    found = []
+    for target in targets:
+        for cell in target["cells"]:
+            regressions = cell.get("regressions") or []
+            if regressions:
+                found.append({
+                    "product": target["product"],
+                    "platform": target["platform"],
+                    "python": target["python"],
+                    "route": target["route"],
+                    "scenario": cell["scenario"],
+                    "regressions": list(regressions),
+                })
+    return found
 
 
 def _cost(mode):
@@ -230,6 +344,20 @@ def _failures(row):
         failures.append("charges_unverified")
     elif after["charges"] > before["charges"]:
         failures.append("charges_increased")
+    for field in REQUIRED_MEASURED_FIELDS:
+        if before[field] is None or after[field] is None:
+            failures.append(f"missing_measurement_{field}")
+    for field in OPTIONAL_PAIRED_FIELDS:
+        if (before[field] is None) != (after[field] is None):
+            failures.append(f"unpaired_measurement_{field}")
+    if before["first_attempt_success"] is True and after["first_attempt_success"] is False:
+        failures.append("first_attempt_success_regressed")
+    if (
+        before["repair_count"] is not None
+        and after["repair_count"] is not None
+        and after["repair_count"] > before["repair_count"]
+    ):
+        failures.append("repairs_increased")
     failures.extend(f"check_{name}_missing" for name in CHECKS if not row["checks"][name])
     for name in ("restart", "replay"):
         if any(row[name].values()):
@@ -240,9 +368,10 @@ def _failures(row):
 def _row_report(row, proof, projection_status):
     failures = _failures(row)
     improvements, regressions = _measured_comparison(row["standalone"], row["integrated"])
-    if failures:
+    regression_reasons = [f"measured_regression_{metric}" for metric in regressions]
+    if failures or regression_reasons:
         status = "hold"
-        reasons = failures
+        reasons = [*failures, *regression_reasons]
     elif row["evidence"] != "installed_offline":
         status = row["evidence"]
         reasons = ["installed_observation_required"]
@@ -287,6 +416,8 @@ def _summary(cells, mode):
         ),
         "first_attempt_successes": sum(first_attempts) if all_measured and None not in first_attempts else None,
         "repairs": sum(repairs) if all_measured and None not in repairs else None,
+        "findings": sum(len(cell[mode]["findings"]) for cell in observed),
+        "tests": sum(len(cell[mode]["tests"]) for cell in observed),
         "expected_holds_observed": sum(
             cell[mode]["decision"] == cell["expected_decision"]
             and cell["expected_decision"] in ("infeasible", "conflict", "blocked", "incomplete")
@@ -306,22 +437,48 @@ def _summary(cells, mode):
     }
 
 
-def _target_report(target, cells, proof):
+def _target_report(target, cells, proof, *, provenance_status="shared_provenance_verified"):
     product, platform, python, route = target
     common = {"product": product, "platform": platform, "python": python, "route": route}
     unsupported = proof is not None and route in proof["unsupported_routes"]
+    cell_hold_reasons = sorted({
+        reason
+        for cell in cells
+        if cell["status"] == "hold"
+        for reason in cell.get("reasons", ())
+    })
+    cell_unverified_reasons = sorted({
+        reason
+        for cell in cells
+        if cell["status"] != "verified_offline"
+        for reason in cell.get("reasons", ())
+    })
     if unsupported and not any(cell["evidence"] for cell in cells):
         status = "unsupported"
+        hold_reasons = ["target_unsupported"]
     elif unsupported or any(cell["status"] == "hold" for cell in cells):
         status = "hold"
+        reasons = list(cell_hold_reasons)
+        if unsupported:
+            reasons.append("unsupported_route_observed")
+        hold_reasons = sorted(set(reasons))
     elif not all(cell["status"] == "verified_offline" for cell in cells):
         status = "unverified"
+        hold_reasons = cell_unverified_reasons
+    elif provenance_status != "shared_provenance_verified":
+        status = "hold"
+        hold_reasons = [provenance_status]
     elif any(cell["improvements"] for cell in cells):
         status = "verified_with_gain"
+        hold_reasons = []
     else:
-        status = "hold_no_measured_gain"
+        status = "hold"
+        hold_reasons = ["no_measured_gain"]
     return {
-        **common, "status": status, "cells": cells,
+        **common,
+        "status": status,
+        "hold_reasons": hold_reasons,
+        "cells": cells,
         "summary": {mode: _summary(cells, mode) for mode in ("standalone", "integrated")},
     }
 
@@ -334,7 +491,31 @@ def _path_map(value, names, reason):
     return value
 
 
-def evaluate(document, *, wheels=None, proofs=None):
+def _build_rerun_command(*, evidence_path=None, wheels=None, proofs=None, fixture=False):
+    if fixture:
+        return "python3 -B -m evaluation.integration --fixture"
+    if evidence_path is None:
+        return (
+            "python3 -B -m evaluation.integration --evidence EVIDENCE "
+            "--wheel PRODUCT=WHEEL --proof PRODUCT=PROOF"
+        )
+    ev_path = Path(evidence_path).resolve()
+    base = ev_path.parent
+
+    def _rel(path):
+        return Path(os.path.relpath(Path(path).resolve(), start=base)).as_posix()
+
+    tokens = ["python3", "-B", "-m", "evaluation.integration", "--evidence", _rel(ev_path)]
+    for dist in DISTRIBUTIONS:
+        if wheels and dist in wheels:
+            tokens.extend(["--wheel", f"{dist}={_rel(wheels[dist])}"])
+    for product in PRODUCTS:
+        if proofs and product in proofs:
+            tokens.extend(["--proof", f"{product}={_rel(proofs[product])}"])
+    return shlex.join(tokens)
+
+
+def evaluate(document, *, wheels=None, proofs=None, evidence_path=None, fixture=False):
     """Check pinned wheels and compose supplied independent observations without effects."""
     validate_input(document)
     paths = _path_map(wheels, DISTRIBUTIONS, "invalid_wheel_input")
@@ -342,6 +523,7 @@ def evaluate(document, *, wheels=None, proofs=None):
     builds = _wheels(document["builds"], paths)
     admitted, qualifications = _proofs(document, proof_paths, builds)
     projection_status = _projection(document["projection"])
+    shared_provenance = evaluate_shared_provenance(document)
     rows = {row_key(row): row for row in document["rows"]}
     targets = sorted(map(target_key, document["targets"]))
     target_reports = []
@@ -352,11 +534,20 @@ def evaluate(document, *, wheels=None, proofs=None):
             if row is None:
                 cells.append({
                     "scenario": scenario, "status": "unverified", "evidence": None,
-                    "reasons": ["observation_missing"], "improvements": [],
+                    "reasons": ["observation_missing"], "improvements": [], "regressions": [],
                 })
             else:
                 cells.append(_row_report(row, admitted.get(target[0]), projection_status))
-        target_reports.append(_target_report(target, cells, admitted.get(target[0])))
+        target_reports.append(
+            _target_report(
+                target,
+                cells,
+                admitted.get(target[0]),
+                provenance_status=shared_provenance["status"],
+            )
+        )
+
+    measured_regressions = summarize_regressions(target_reports)
 
     gaps = []
     for product in PRODUCTS:
@@ -374,22 +565,67 @@ def evaluate(document, *, wheels=None, proofs=None):
                         else "target_missing",
                     })
 
+    hold_reasons = []
+    for name, build in builds.items():
+        if build["status"] != "wheel_verified":
+            hold_reasons.append(f"build:{name}:{build['status']}")
+    for name, qual in qualifications.items():
+        if qual["status"] != "qualification_bound":
+            hold_reasons.append(f"qualification:{name}:{qual['status']}")
+    if projection_status != "projection_verified":
+        hold_reasons.append(f"projection:{projection_status}")
+    if shared_provenance["status"] != "shared_provenance_verified":
+        hold_reasons.append(f"shared_provenance:{shared_provenance['status']}")
+    if not target_reports:
+        hold_reasons.append("targets_missing")
+    for target in target_reports:
+        if target["status"] != "verified_with_gain":
+            reason_suffix = ",".join(target["hold_reasons"]) or target["status"]
+            hold_reasons.append(
+                f"target:{target['product']}:{target['platform']}:{target['route']}:{reason_suffix}"
+            )
+    for gap in gaps:
+        if gap["status"] != "unsupported":
+            plat = gap["platform"] or "any"
+            hold_reasons.append(f"gap:{gap['product']}:{plat}:{gap['route']}:{gap['reason']}")
+    if measured_regressions:
+        hold_reasons.append("measured_regressions_present")
+
     eligible = (
-        all(build["status"] == "wheel_verified" for build in builds.values())
+        not fixture
+        and all(build["status"] == "wheel_verified" for build in builds.values())
         and set(admitted) == set(PRODUCTS)
         and projection_status == "projection_verified"
+        and shared_provenance["status"] == "shared_provenance_verified"
+        and not measured_regressions
         and bool(target_reports)
         and all(t["status"] == "verified_with_gain" for t in target_reports)
         and all(gap["status"] == "unsupported" for gap in gaps)
     )
+    if fixture:
+        fixture_failed = bool(measured_regressions) or any(
+            t["status"] == "hold" for t in target_reports
+        )
+        decision = "hold" if fixture_failed else "fixture_only"
+    else:
+        decision = "eligible_for_offline_opt_in" if eligible else "hold"
+
     return {
         "schema": "sensei.integration-report/1",
-        "decision": "eligible_for_offline_opt_in" if eligible else "hold",
+        "decision": decision,
         "dispatch_authority": False,
         "builds": builds,
         "qualifications": qualifications,
         "projection": {"status": projection_status, "observation": document["projection"]},
+        "shared_provenance": shared_provenance,
+        "measured_regressions": measured_regressions,
         "targets": target_reports,
         "gaps": gaps,
-        "rerun": "python -B -m evaluation.integration --evidence EVIDENCE --wheel PRODUCT=WHEEL --proof PRODUCT=PROOF",
+        "hold_reasons": [] if decision == "eligible_for_offline_opt_in" else hold_reasons,
+        "rerun": _build_rerun_command(
+            evidence_path=evidence_path,
+            wheels=paths,
+            proofs=proof_paths,
+            fixture=fixture,
+        ),
     }

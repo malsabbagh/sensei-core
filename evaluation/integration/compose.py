@@ -1,9 +1,11 @@
-"""Compose product-owned W3 evidence with independent cross-product provenance checks."""
+"""Compose product-owned W3 evidence with unified qualification and operator reporting."""
 
 import argparse
 import hashlib
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 from .contract import (
@@ -21,7 +23,13 @@ from .contract import (
     validate_input,
     validate_proof,
 )
-from .matrix import _regular, evaluate, read_document
+from .matrix import (
+    _regular,
+    evaluate,
+    evaluate_shared_provenance,
+    read_document,
+    summarize_regressions,
+)
 
 
 def _parse_kv(items, allowed):
@@ -34,62 +42,42 @@ def _parse_kv(items, allowed):
 
 
 def verify_shared_provenance(document, *, required_products=PRODUCTS):
-    """Verify cross-product source and candidate identity agreement outside matrix.evaluate()."""
+    """Verify cross-product source and candidate identity agreement, raising on mismatch."""
     validate_input(document)
-    target_keys = {target_key(t) for t in document["targets"]}
-    target_products = {t[0] for t in target_keys}
-    expected_products = set(required_products) | target_products
-    require(bool(target_keys), "cross_product_provenance_incomplete")
-    require(expected_products <= target_products, "cross_product_provenance_incomplete")
-
-    rows_by_scenario = {name: [] for name in OUTCOMES}
-    for row in document["rows"]:
-        rows_by_scenario[row["scenario"]].append(row)
-
-    scenario_pins = {}
-    for scenario in OUTCOMES:
-        rows = rows_by_scenario[scenario]
-        observed_targets = {target_key(row) for row in rows}
-        require(observed_targets == target_keys, "cross_product_provenance_incomplete")
-        products_seen = {row["product"] for row in rows}
-        require(products_seen == expected_products, "cross_product_provenance_incomplete")
-        first = rows[0]
-        expected_repos = first["inputs"]["repositories"]
-        expected_candidate = first["inputs"]["candidate"]
-        for row in rows[1:]:
-            require(
-                row["inputs"]["repositories"] == expected_repos
-                and row["inputs"]["candidate"] == expected_candidate,
-                "cross_product_candidate_mismatch",
-            )
-        scenario_pins[scenario] = {
-            "products": sorted(products_seen),
-            "repositories_digest": digest(expected_repos),
-            "candidate": expected_candidate,
-            "row_count": len(rows),
-        }
-    return {
-        "status": "shared_provenance_verified",
-        "scenarios": scenario_pins,
-    }
+    provenance = evaluate_shared_provenance(document, required_products=required_products)
+    require(provenance["status"] == "shared_provenance_verified", provenance["status"])
+    return provenance
 
 
-def summarize_regressions(report):
-    """Enumerate every measured regression across all evaluated targets and cells."""
-    found = []
-    for target in report["targets"]:
-        for cell in target["cells"]:
-            regressions = cell.get("regressions") or []
-            if regressions:
-                found.append({
-                    "product": target["product"],
-                    "platform": target["platform"],
-                    "python": target["python"],
-                    "route": target["route"],
-                    "scenario": cell["scenario"],
-                    "regressions": list(regressions),
-                })
-    return found
+def _atomic_write_bytes(path, data):
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _unlink_outputs(*paths):
+    for path in paths:
+        if path is None:
+            continue
+        try:
+            Path(path).unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
 
 
 def compose_document(*, builds, projection, proof_paths, row_paths):
@@ -165,15 +153,33 @@ def compose_document(*, builds, projection, proof_paths, row_paths):
     return document
 
 
-def render_operator_matrix(report, provenance, regressions):
-    """Render a redacted Markdown operator matrix for W3-05."""
+def _format_ratio(ratio):
+    if ratio is None:
+        return "unavailable"
+    return f"{ratio['numerator']}/{ratio['denominator']}"
+
+
+def render_operator_matrix(report, provenance=None, regressions=None):
+    """Render a redacted Markdown operator matrix from the unified evaluation report."""
+    provenance = report["shared_provenance"] if provenance is None else provenance
+    regressions = report["measured_regressions"] if regressions is None else regressions
+    obs = report["projection"].get("observation")
+    snapshot_digest = obs["snapshot_digest"] if obs else "none"
+    extractions = obs["extractions"] if obs else "none"
+    policy_digests = provenance.get("policy_digests") or []
+    policy_summary = ", ".join(f"`{p}`" for p in policy_digests) if policy_digests else "`none`"
+    hold_reasons = report.get("hold_reasons") or []
+    hold_summary = ", ".join(f"`{r}`" for r in hold_reasons) if hold_reasons else "`none`"
+
     lines = [
         "# Sensei Core Offline Integration Matrix (W3)",
         "",
         f"- **Decision:** `{report['decision']}`",
         f"- **Dispatch authority:** `{str(report['dispatch_authority']).lower()}`",
-        f"- **Projection:** `{report['projection']['status']}` "
-        f"(extractions=`{report['projection']['observation']['extractions'] if report['projection']['observation'] else 'none'}`)",
+        f"- **Hold reasons:** {hold_summary}",
+        f"- **Projection:** `{report['projection']['status']}` (extractions=`{extractions}`)",
+        f"- **Snapshot / Graph digest:** `{snapshot_digest}`",
+        f"- **Policy digests:** {policy_summary}",
         f"- **Cross-product shared candidate provenance:** `{provenance['status']}`",
         f"- **Measured regressions across all cells:** `{len(regressions)}`",
         "",
@@ -193,35 +199,90 @@ def render_operator_matrix(report, provenance, regressions):
         "",
         "## Product Qualifications",
         "",
-        "| Product | Issue | Status |",
-        "| --- | --- | --- |",
+        "| Product | Issue | Proof SHA-256 | Unsupported Routes | Status |",
+        "| --- | --- | --- | --- | --- |",
     ])
     for name in PRODUCTS:
         q = report["qualifications"][name]
-        lines.append(f"| `{name}` | `#{q['qualification']}` | `{q['status']}` |")
+        proof_sha = q.get("proof_sha256") or "missing"
+        unsupported = ", ".join(q.get("unsupported_routes") or ()) or "none"
+        lines.append(
+            f"| `{name}` | `#{q['qualification']}` | `{proof_sha}` | `{unsupported}` | `{q['status']}` |"
+        )
+    lines.extend([
+        "",
+        "## Shared Provenance Digests",
+        "",
+        "| Scenario | Products | Repositories Digest | Candidate Digest | Policy Digests | Rows |",
+        "| --- | --- | --- | --- | --- | ---: |",
+    ])
+    scenarios = provenance.get("scenarios") or {}
+    for scenario in OUTCOMES:
+        entry = scenarios.get(scenario)
+        if entry is None:
+            lines.append(f"| `{scenario}` | `missing` | `-` | `-` | `-` | 0 |")
+            continue
+        prods = ", ".join(entry.get("products") or ())
+        pols = ", ".join(entry.get("policy_digests") or ()) or "-"
+        lines.append(
+            f"| `{scenario}` | `{prods}` | `{entry['repositories_digest']}` "
+            f"| `{entry['candidate']}` | `{pols}` | {entry['row_count']} |"
+        )
     lines.extend([
         "",
         "## Evaluated Targets",
         "",
-        "| Product | Platform | Python | Route | Status | Observed | Verified Successes | Expected Holds | False Holds | No-ops | Repairs | Standalone Cost | Integrated Cost | Regressions |",
-        "| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Product | Platform | Python | Route | Status | Hold / Regression Reasons | Observed | Verified Successes | Expected Holds | False Holds | No-ops | First-Pass | Repairs | Findings | Tests | Standalone Cost | Integrated Cost | Cost / Verified Success | Regressions |",
+        "| --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ])
     for target in report["targets"]:
         s_sum = target["summary"]["standalone"]
         i_sum = target["summary"]["integrated"]
         t_regs = sum(len(c.get("regressions") or []) for c in target["cells"])
+        reasons_text = ", ".join(target.get("hold_reasons") or ()) or "none"
+        first_pass = (
+            "unavailable"
+            if i_sum["first_attempt_successes"] is None
+            else str(i_sum["first_attempt_successes"])
+        )
+        repairs = "unavailable" if i_sum["repairs"] is None else str(i_sum["repairs"])
+        findings = f"{s_sum.get('findings', 0)}/{i_sum.get('findings', 0)}"
+        tests = f"{s_sum.get('tests', 0)}/{i_sum.get('tests', 0)}"
         s_cost = "unavailable" if s_sum["total_cost_units"] is None else str(s_sum["total_cost_units"])
         i_cost = "unavailable" if i_sum["total_cost_units"] is None else str(i_sum["total_cost_units"])
+        cost_ratio = _format_ratio(i_sum["cost_per_verified_success_units"])
         lines.append(
             f"| `{target['product']}` | `{target['platform']}` | `{target['python']}` "
-            f"| `{target['route']}` | `{target['status']}` | {i_sum['observed']}/{i_sum['assigned']} "
+            f"| `{target['route']}` | `{target['status']}` | `{reasons_text}` "
+            f"| {i_sum['observed']}/{i_sum['assigned']} "
             f"| {i_sum['verified_successes']} | {i_sum['expected_holds_observed']} "
-            f"| {i_sum['false_holds']} | {i_sum['no_ops']} | {i_sum['repairs'] if i_sum['repairs'] is not None else 'n/a'} "
-            f"| {s_cost} | {i_cost} | {t_regs} |"
+            f"| {i_sum['false_holds']} | {i_sum['no_ops']} | {first_pass} | {repairs} "
+            f"| {findings} | {tests} | {s_cost} | {i_cost} | {cost_ratio} | {t_regs} |"
         )
+    held_details = []
+    for target in report["targets"]:
+        for cell in target["cells"]:
+            if cell["status"] == "hold" or cell.get("regressions"):
+                held_details.append((target, cell))
+    if held_details or regressions:
+        lines.extend([
+            "",
+            "## Hold and Regression Details",
+            "",
+            "| Product | Platform | Python | Route | Scenario | Cell Status | Reasons | Regressions |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        ])
+        for target, cell in held_details:
+            cell_reasons = ", ".join(cell.get("reasons") or ()) or "none"
+            cell_regs = ", ".join(cell.get("regressions") or ()) or "none"
+            lines.append(
+                f"| `{target['product']}` | `{target['platform']}` | `{target['python']}` "
+                f"| `{target['route']}` | `{cell['scenario']}` | `{cell['status']}` "
+                f"| `{cell_reasons}` | `{cell_regs}` |"
+            )
     lines.extend([
         "",
-        "## Residual Gaps and Unsupported Routes",
+        "## Residual Gaps and Declared Unsupported Routes",
         "",
         "| Product | Platform | Route | Status | Reason |",
         "| --- | --- | --- | --- | --- |",
@@ -270,30 +331,35 @@ def main(argv=None):
         document = compose_document(
             builds=builds, projection=projection, proof_paths=proofs, row_paths=row_paths
         )
-        provenance = verify_shared_provenance(document)
-        report = evaluate(document, wheels=wheels, proofs=proofs)
-        regressions = summarize_regressions(report)
+        report = evaluate(
+            document,
+            wheels=wheels,
+            proofs=proofs,
+            evidence_path=args.output_evidence,
+        )
     except EvidenceError as error:
+        _unlink_outputs(args.output_evidence, args.output_report, args.output_matrix)
         print(json.dumps({"status": "invalid", "reason": str(error)}), file=sys.stderr)
         return 2
 
-    args.output_evidence.parent.mkdir(parents=True, exist_ok=True)
-    args.output_evidence.write_bytes(canonical(document) + b"\n")
-    enriched = {
-        **report,
-        "shared_provenance": provenance,
-        "measured_regressions": regressions,
-    }
-    if args.output_report:
-        args.output_report.parent.mkdir(parents=True, exist_ok=True)
-        args.output_report.write_text(json.dumps(enriched, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    if args.output_matrix:
-        args.output_matrix.parent.mkdir(parents=True, exist_ok=True)
-        args.output_matrix.write_text(render_operator_matrix(report, provenance, regressions), encoding="utf-8")
-    print(json.dumps(enriched, sort_keys=True))
-    if report["decision"] != "eligible_for_offline_opt_in" or regressions:
-        return 3
-    return 0
+    try:
+        _atomic_write_bytes(args.output_evidence, canonical(document) + b"\n")
+        if args.output_report:
+            _atomic_write_bytes(
+                args.output_report,
+                (json.dumps(report, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+            )
+        if args.output_matrix:
+            _atomic_write_bytes(
+                args.output_matrix,
+                render_operator_matrix(report).encode("utf-8"),
+            )
+    except OSError:
+        _unlink_outputs(args.output_evidence, args.output_report, args.output_matrix)
+        print(json.dumps({"status": "invalid", "reason": "output_write_failed"}), file=sys.stderr)
+        return 2
+    print(json.dumps(report, sort_keys=True))
+    return 0 if report["decision"] == "eligible_for_offline_opt_in" else 3
 
 
 if __name__ == "__main__":
