@@ -240,15 +240,25 @@ class En04ManagedIndexTests(unittest.TestCase):
         self.assertEqual(recovered_store.graph_digest, full_res.graph_digest)
         self.assertEqual(mgr.resolve(self._scope()).outcome, "warm")
 
-        # RS-F5372D: Non-transient CacheMiss (e.g. cache_corrupt bubbling out) must fail closed as hold.
-        with patch.object(store, "partition", side_effect=store.CacheMiss("cache_corrupt")):
-            corrupt_hold = mgr.resolve(self._scope(), fail_on_busy=False)
-        self.assertEqual(
-            (corrupt_hold.status, corrupt_hold.outcome, corrupt_hold.reason_code, corrupt_hold.effects_occurred),
-            ("hold", "stale", "cache_corrupt", False),
-        )
+        # RS-F5372D & RS-D81A2A: Non-transient CacheMiss reasons fail closed with explicit typed outcomes.
+        for miss_reason, expected_outcome, expected_code in (
+            ("cache_corrupt", "stale", "cache_corrupt"),
+            ("unsafe_cache", "revoked", "unsafe_cache"),
+            ("cache_unsupported", "unsupported", "cache_unsupported"),
+            ("unexpected_internal_miss", "unsupported", "unknown_cache_error"),
+        ):
+            with (
+                self.subTest(miss_reason=miss_reason),
+                patch.object(store, "partition", side_effect=store.CacheMiss(miss_reason)),
+            ):
+                held_miss = mgr.resolve(self._scope(), fail_on_busy=False)
+            self.assertEqual(
+                (held_miss.status, held_miss.outcome, held_miss.reason_code, held_miss.effects_occurred),
+                ("hold", expected_outcome, expected_code, False),
+            )
 
-        # RS-7C5A39: Privacy refusal screens BEFORE staging any file; zero files written or staged.
+        # RS-7C5A39 / RS-FA762D / RS-6EE1C8: Privacy refusal screens strictly BEFORE _persist/publish;
+        # zero staging/index files are ever touched, and observed_reads accurately reports files_read.
         secret_repo = self.root / "secret_repo"
         secret_sym = "ghp_" + "x" * 24
         secret_pin = _create(secret_repo, {"sample.py": f"def {secret_sym}(): return 1\n".encode()})
@@ -259,14 +269,22 @@ class En04ManagedIndexTests(unittest.TestCase):
             grant=Grant("local-user", "secret-demo", "e" * 64, ("sample.py",)),
             role="reviewer",
         )
-        with patch.object(store, "publish", side_effect=AssertionError("publish must not run on privacy refusal")):
+        with (
+            patch("sensei_core.knowledge.managed._persist", side_effect=AssertionError("_persist must not run on privacy refusal")),
+            patch.object(store, "publish", side_effect=AssertionError("publish must not run on privacy refusal")),
+            patch.object(store.os, "replace", side_effect=AssertionError("os.replace must not run on privacy refusal")),
+        ):
             priv_hold = mgr.resolve(secret_scope)
         self.assertEqual(
             (priv_hold.status, priv_hold.outcome, priv_hold.reason_code, priv_hold.effects_occurred),
             ("hold", "revoked", "privacy_refused", False),
         )
         self.assertEqual(priv_hold.report["observed_reads"]["cache_writes"], 0)
+        self.assertEqual(priv_hold.report["observed_reads"]["files_read"], 1)
+        self.assertEqual(priv_hold.report["observed_reads"]["syntax_misses"], 1)
         part_dir = self.cache_parent / store._DIRECTORY / priv_hold.partition_key
+        self.assertFalse((part_dir / store._PENDING).exists())
+        self.assertFalse((part_dir / store._ENTRY).exists())
         if part_dir.exists():
             self.assertEqual(list(part_dir.iterdir()), [])
 

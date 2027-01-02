@@ -9,6 +9,7 @@ and typed outcomes (`cold`, `warm`, `incremental`, `no_cache`, `revoked`, `stale
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -56,6 +57,20 @@ MANAGED_OUTCOMES = (
 _DEFAULT_LIMITS = Limits()
 _LABEL = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
+
+_CACHE_MISS_OUTCOMES: dict[str, tuple[str, str]] = {
+    "cache_busy": ("stale", "cache_busy"),
+    "cache_expired": ("stale", "cache_expired"),
+    "cache_capacity": ("stale", "cache_capacity"),
+    "cache_corrupt": ("stale", "cache_corrupt"),
+    "cache_schema_changed": ("stale", "cache_schema_changed"),
+    "cache_absent": ("stale", "cache_absent"),
+    "cache_unsupported": ("unsupported", "cache_unsupported"),
+    "cache_unavailable": ("unsupported", "cache_unavailable"),
+    "cache_readonly": ("unsupported", "cache_readonly"),
+    "unsafe_cache": ("revoked", "unsafe_cache"),
+    "workspace_cache_opt_in_required": ("unsupported", "workspace_cache_opt_in_required"),
+}
 
 
 @dataclass(frozen=True)
@@ -753,13 +768,11 @@ def resolve_managed_projection(
                 effects_occurred=False,
                 require_complete=options.require_complete,
             )
-        # Fail closed for all non-transient or fail_on_busy misses (corruption, capacity, expiry, unsafe, unsupported).
-        hold_outcome = (
-            "stale"
-            if reason in ("cache_busy", "cache_expired", "cache_capacity", "cache_corrupt")
-            else "unsupported"
+        # Fail closed with explicit typed outcomes for all non-transient or fail_on_busy misses.
+        hold_outcome, hold_reason = _CACHE_MISS_OUTCOMES.get(
+            reason, ("unsupported", "unknown_cache_error")
         )
-        return _hold(hold_outcome, reason, role=request.role, partition_key=request.identity)
+        return _hold(hold_outcome, hold_reason, role=request.role, partition_key=request.identity)
 
 
 def _try_read_base(fd, base_request: _VerifiedManagedRequest):
@@ -823,8 +836,17 @@ def revoke_managed_scope(
                             os.unlink(filename, dir_fd=part)
                 try:
                     os.rmdir(request.identity, dir_fd=fd)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    if exc.errno not in (errno.ENOENT, errno.ENOTEMPTY):
+                        return {
+                            "status": "hold",
+                            "outcome": "unsupported",
+                            "reason_code": "cache_unavailable",
+                            "partition_key": request.identity,
+                            "removed_entries": removed_entries,
+                            "removed_bytes": removed_bytes,
+                            "receipts_preserved": True,
+                        }
             except FileNotFoundError:
                 pass
     except store.CacheMiss as exc:

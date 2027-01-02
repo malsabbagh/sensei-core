@@ -276,6 +276,20 @@ class En02ActivationProfileTests(unittest.TestCase):
                         )
                     )
 
+        # RS-A00703 / RS-A0E19D: Explicit zero retention from project is preserved (never overwritten to 8 MiB).
+        zero_ret = resolve_activation(
+            ActivationRequest(
+                product="code-sensei",
+                workflow="staged",
+                profile_document=offline_profile,
+                project_restrictions={"limits": {"max_cache_bytes": 0, "max_cache_age_seconds": 0}},
+                base=self.base,
+            )
+        )
+        self.assertEqual(zero_ret.limits.max_cache_bytes, 0)
+        self.assertEqual(zero_ret.limits.max_cache_age_seconds, 0)
+        self.assertEqual(dict(zero_ret.origins)["max_cache_bytes"], ("project",))
+
         cache_on_default_retention = {
             "schema": "sensei.activation/1",
             "defaults": {"mode": "preview", "limits": {"cache_enabled": True}},
