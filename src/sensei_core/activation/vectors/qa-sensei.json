@@ -1,0 +1,227 @@
+{
+  "schema": "sensei.activation-vectors/1",
+  "product": "qa-sensei",
+  "cases": [
+    {
+      "id": "qa.standalone.unchanged",
+      "input": {
+        "product": "qa-sensei",
+        "workflow": "retry-impact",
+        "build": { "kind": "absent" }
+      },
+      "expected": {
+        "requested_mode": "standalone",
+        "effective_mode": "standalone",
+        "status": "ready",
+        "reason_code": "standalone_default",
+        "exit_code": 0,
+        "allowed_effects": {
+          "import_core": false,
+          "network": false,
+          "model_dispatch": false,
+          "tool_execution": false,
+          "workspace_write": false,
+          "journal_mutation": false,
+          "cache_publication": false,
+          "budget_reservation": false,
+          "approval_or_publish": false
+        },
+        "effects_occurred": false
+      }
+    },
+    {
+      "id": "qa.absent_core.preview_hold",
+      "input": {
+        "product": "qa-sensei",
+        "workflow": "retry-impact",
+        "requested_mode": "preview",
+        "build": { "kind": "absent" }
+      },
+      "expected": {
+        "requested_mode": "preview",
+        "effective_mode": "preview",
+        "status": "hold",
+        "reason_code": "core_absent",
+        "exit_code": 1,
+        "effects_occurred": false
+      }
+    },
+    {
+      "id": "qa.compatible.preview_ready",
+      "input": {
+        "product": "qa-sensei",
+        "workflow": "retry-impact",
+        "profile": {
+          "schema": "sensei.activation/1",
+          "defaults": { "mode": "standalone" },
+          "products": {
+            "qa-sensei": {
+              "workflows": {
+                "retry-impact": {
+                  "mode": "preview",
+                  "capabilities": ["knowledge.v1", "knowledge.managed_index.v1"]
+                }
+              }
+            }
+          }
+        },
+        "build": { "kind": "compatible" },
+        "pin_live_capability_digest": true,
+        "grant_state": "valid",
+        "source_state": "verified",
+        "coverage": "complete"
+      },
+      "expected": {
+        "requested_mode": "preview",
+        "effective_mode": "preview",
+        "status": "ready",
+        "reason_code": "preview_ready",
+        "exit_code": 0,
+        "allowed_effects": {
+          "import_core": true,
+          "network": false,
+          "model_dispatch": false,
+          "tool_execution": false,
+          "workspace_write": false,
+          "journal_mutation": false,
+          "cache_publication": false,
+          "budget_reservation": false,
+          "approval_or_publish": false
+        },
+        "effects_occurred": false
+      }
+    },
+    {
+      "id": "qa.sibling.remains_standalone",
+      "input": {
+        "product": "qa-sensei",
+        "workflow": "smoke",
+        "profile": {
+          "schema": "sensei.activation/1",
+          "defaults": { "mode": "standalone" },
+          "products": {
+            "qa-sensei": {
+              "workflows": {
+                "retry-impact": { "mode": "preview" }
+              }
+            }
+          }
+        },
+        "build": { "kind": "absent" }
+      },
+      "expected": {
+        "requested_mode": "standalone",
+        "effective_mode": "standalone",
+        "status": "ready",
+        "reason_code": "standalone_default",
+        "exit_code": 0,
+        "effects_occurred": false
+      }
+    },
+    {
+      "id": "qa.compatible.enabled_offline",
+      "input": {
+        "product": "qa-sensei",
+        "workflow": "retry-impact",
+        "requested_mode": "enabled",
+        "required_capabilities": ["knowledge.v1", "knowledge.managed_index.v1"],
+        "build": { "kind": "compatible" },
+        "pin_live_capability_digest": true,
+        "grant_state": "valid",
+        "source_state": "verified",
+        "coverage": "complete"
+      },
+      "expected": {
+        "requested_mode": "enabled",
+        "effective_mode": "enabled",
+        "status": "ready",
+        "reason_code": "enabled_ready",
+        "exit_code": 0,
+        "allowed_effects": {
+          "import_core": true,
+          "network": false,
+          "model_dispatch": false,
+          "tool_execution": false,
+          "workspace_write": false,
+          "journal_mutation": false,
+          "cache_publication": false,
+          "budget_reservation": false,
+          "approval_or_publish": false
+        },
+        "effects_occurred": false
+      }
+    },
+    {
+      "id": "qa.same_version_wrong_build",
+      "input": {
+        "product": "qa-sensei",
+        "workflow": "retry-impact",
+        "requested_mode": "enabled",
+        "build": { "kind": "same_version_wrong_build" },
+        "pin_live_capability_digest": true
+      },
+      "expected": {
+        "requested_mode": "enabled",
+        "effective_mode": "enabled",
+        "status": "hold",
+        "reason_code": "incompatible_build",
+        "exit_code": 1,
+        "effects_occurred": false
+      }
+    },
+    {
+      "id": "qa.unknown_feature",
+      "input": {
+        "product": "qa-sensei",
+        "workflow": "retry-impact",
+        "requested_mode": "enabled",
+        "required_capabilities": ["qa.r6_auto_approve.v1"],
+        "build": { "kind": "compatible" }
+      },
+      "expected": {
+        "requested_mode": "enabled",
+        "effective_mode": "enabled",
+        "status": "hold",
+        "reason_code": "unsupported_capability",
+        "exit_code": 1,
+        "effects_occurred": false
+      }
+    },
+    {
+      "id": "qa.stale_grant",
+      "input": {
+        "product": "qa-sensei",
+        "workflow": "retry-impact",
+        "requested_mode": "enabled",
+        "build": { "kind": "compatible" },
+        "grant_state": "stale"
+      },
+      "expected": {
+        "requested_mode": "enabled",
+        "effective_mode": "enabled",
+        "status": "hold",
+        "reason_code": "stale_grant",
+        "exit_code": 1,
+        "effects_occurred": false
+      }
+    },
+    {
+      "id": "qa.admitted_downgrade_forbidden",
+      "input": {
+        "product": "qa-sensei",
+        "workflow": "retry-impact",
+        "requested_mode": "standalone",
+        "admitted_mode": "enabled",
+        "build": { "kind": "compatible" }
+      },
+      "expected": {
+        "requested_mode": "standalone",
+        "effective_mode": "standalone",
+        "status": "refused",
+        "reason_code": "admitted_downgrade_forbidden",
+        "exit_code": 1,
+        "effects_occurred": false
+      }
+    }
+  ]
+}
