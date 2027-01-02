@@ -1,0 +1,136 @@
+{
+  "schema": "sensei.activation-vectors/1",
+  "product": "incompatible",
+  "cases": [
+    {
+      "id": "incompatible.unsupported_schema_v2",
+      "input": {
+        "product": "code-sensei",
+        "workflow": "staged",
+        "profile": {
+          "schema": "sensei.activation/2",
+          "defaults": { "mode": "preview" }
+        }
+      },
+      "expected": {
+        "status": "refused",
+        "reason_code": "unsupported_schema",
+        "exit_code": 2,
+        "effects_occurred": false
+      }
+    },
+    {
+      "id": "incompatible.unknown_field",
+      "input": {
+        "product": "manager-sensei",
+        "workflow": "initiative",
+        "profile": {
+          "schema": "sensei.activation/1",
+          "defaults": { "mode": "preview" },
+          "extra_unrecognized": true
+        }
+      },
+      "expected": {
+        "status": "refused",
+        "reason_code": "unknown_field",
+        "exit_code": 2,
+        "effects_occurred": false
+      }
+    },
+    {
+      "id": "incompatible.credential_field_forbidden",
+      "input": {
+        "product": "review-sensei",
+        "workflow": "architecture-audit",
+        "profile": {
+          "schema": "sensei.activation/1",
+          "defaults": { "mode": "preview" },
+          "api_key": "synthetic-never-allowed"
+        }
+      },
+      "expected": {
+        "status": "refused",
+        "reason_code": "credential_field_forbidden",
+        "exit_code": 2,
+        "effects_occurred": false
+      }
+    },
+    {
+      "id": "incompatible.artifact_reader_missing_adapter",
+      "input": {
+        "product": "review-sensei",
+        "workflow": "architecture-audit",
+        "requested_mode": "enabled",
+        "build": { "kind": "artifact_reader_only" },
+        "require_in_process": true
+      },
+      "expected": {
+        "status": "hold",
+        "reason_code": "adapter_missing",
+        "exit_code": 1,
+        "effects_occurred": false
+      }
+    },
+    {
+      "id": "incompatible.same_version_wrong_digest",
+      "input": {
+        "product": "qa-sensei",
+        "workflow": "retry-impact",
+        "requested_mode": "enabled",
+        "build": { "kind": "same_version_wrong_build" },
+        "pin_live_capability_digest": true
+      },
+      "expected": {
+        "status": "hold",
+        "reason_code": "incompatible_build",
+        "exit_code": 1,
+        "effects_occurred": false
+      }
+    },
+    {
+      "id": "incompatible.budget_widening_refused",
+      "input": {
+        "product": "code-sensei",
+        "workflow": "staged",
+        "profile": {
+          "schema": "sensei.activation/1",
+          "defaults": {
+            "mode": "preview",
+            "limits": { "budget_units": 3 }
+          },
+          "products": {
+            "code-sensei": {
+              "limits": { "budget_units": 10 }
+            }
+          }
+        }
+      },
+      "expected": {
+        "status": "refused",
+        "reason_code": "budget_widening_refused",
+        "exit_code": 1,
+        "effects_occurred": false
+      }
+    },
+    {
+      "id": "incompatible.project_mode_widening_refused",
+      "input": {
+        "product": "manager-sensei",
+        "workflow": "initiative",
+        "profile": {
+          "schema": "sensei.activation/1",
+          "defaults": { "mode": "standalone" }
+        },
+        "project_restrictions": {
+          "mode": "enabled"
+        }
+      },
+      "expected": {
+        "status": "refused",
+        "reason_code": "project_authority",
+        "exit_code": 1,
+        "effects_occurred": false
+      }
+    }
+  ]
+}

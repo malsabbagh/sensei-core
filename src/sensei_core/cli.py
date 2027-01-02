@@ -80,11 +80,12 @@ def main(argv=None) -> int:
     )
     init.set_defaults(handler=_init)
 
-    from . import config, contracts, privacy, providers, usage
+    from . import activation, config, contracts, privacy, providers, usage
     from .artifacts import cli as artifact_cli
     from .context import packing
-    from .knowledge import index
+    from .knowledge import index, managed
 
+    activation.add_cli(commands)
     contracts.add_cli(commands)
     config.add_cli(commands)
     privacy.add_cli(commands)
@@ -95,6 +96,7 @@ def main(argv=None) -> int:
     knowledge = commands.add_parser("knowledge", help="Manage bounded offline knowledge")
     operations = knowledge.add_subparsers(required=True)
     index.add_cli(operations)
+    managed.add_managed_cli(operations)
     artifact_cli.add_cli(operations)
     args = parser.parse_args(argv)
     return args.handler(args)

@@ -100,3 +100,8 @@ No adapter or automatic conversion is enabled. Do not mix units. For rollback,
 stop passing Core settings and use the product's existing standalone resolver
 on new plans. Preserve product restrictions and previously admitted settings.
 No workspace or settings file migration is required.
+
+For cross-product operator activation profiles (`sensei.activation/1`), mode
+selection (`standalone`, `preview`, `enabled`), and readiness diagnostics, see
+[docs/activation.md](activation.md). `SENSEI_CORE_SETTINGS` remains strictly
+separate from `sensei.activation/1`.

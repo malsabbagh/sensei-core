@@ -88,3 +88,27 @@ visits each affected path once, including in cycles. Identical trees can
 reuse the verified graph and bind it to a different verified commit. Hit,
 miss, recomputation and invalidation counts are diagnostics outside graph
 identity. An affected test is an advisory lead for native selection.
+
+## Managed local index lifecycle (`sensei_core.knowledge.managed`)
+
+Products opting into automatic local index reuse within an approved scope use
+`ManagedIndex` / `resolve_managed_projection` (or `sensei-core knowledge managed`).
+Before any read or build, the managed lifecycle verifies the physical repository,
+commit and tree pins, exact allowed paths, independent grant, revocation flag,
+trust domain, policy digest, consumer `role`, `selection_digest`, and
+extractor/resolution/projection/schema version pins.
+
+- **Outcomes:** `cold`, `warm`, `incremental`, `no_cache`, `revoked`, `stale`,
+  `partial`, and `unsupported`.
+- **Authorized refresh:** Changed commits/trees hold as `stale` (`refresh_not_authorized`)
+  unless `allow_refresh=True` (`--allow-refresh`) is explicitly set with
+  `--base-commit` and `--base-tree`.
+- **Disable reuse / preview:** Pass `no_cache=True` (`--no-cache`) for an
+  in-memory cold build or `preview=True` (`--preview`) to inspect without
+  populating durable cache state (`effects_occurred: false`).
+- **Missing evidence:** Incomplete graphs report `outcome: "partial"` and hold
+  with `incomplete_coverage` when `require_complete=True` (`--require-complete`).
+- **Revocation and eviction:** `revoke_managed_scope` (`knowledge managed revoke`)
+  and `evict_managed_cache` (`knowledge managed evict --all --apply`) remove
+  only disposable entries under `sensei-core-index-v1` while preserving native
+  receipts and private product journals.

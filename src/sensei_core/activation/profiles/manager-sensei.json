@@ -1,0 +1,24 @@
+{
+  "schema": "sensei.activation/1",
+  "defaults": {
+    "mode": "standalone",
+    "limits": {
+      "allow_network": false,
+      "budget_units": 0,
+      "privacy": "strict",
+      "allowed_routes": ["offline"],
+      "cache_enabled": false
+    },
+    "required_protections": ["grant_verification", "privacy_boundary"]
+  },
+  "products": {
+    "manager-sensei": {
+      "workflows": {
+        "initiative": {
+          "mode": "preview",
+          "capabilities": ["activation.v1", "knowledge.v1", "knowledge.managed_index.v1"]
+        }
+      }
+    }
+  }
+}
