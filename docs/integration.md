@@ -227,3 +227,48 @@ means the observations passed and the deployment decision stayed on hold.
 Run the full evidence command above with product-owned proofs for any
 adoption decision. A registry release, live route and cross-platform
 compatibility each need their own evidence.
+
+## Shared source-verifiable retry scenario and coordinator composition
+
+Materialize the frozen deterministic three-repository synthetic retry scenario
+outside all checkouts so every product exercises the exact same committed Git
+repositories, policy document, candidate blobs and executable wheels:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python -B -m evaluation.integration.scenario --out "$SCENARIO_DIR"
+```
+
+After collecting each product owner's original `sensei.integration-proof/1`
+bytes and paired `installed_offline` rows on the pinned builds and shared
+projection, compose the evidence document, verify cross-product candidate
+provenance, check measured regressions and render the redacted operator matrix:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python -B -m evaluation.integration.compose \
+  --builds "$BUILDS" \
+  --projection "$PROJECTION" \
+  --wheel "sensei-core=$CORE_WHEEL" \
+  --wheel "code-sensei=$CODE_WHEEL" \
+  --wheel "manager-sensei=$MANAGER_WHEEL" \
+  --wheel "review-sensei=$REVIEW_WHEEL" \
+  --wheel "qa-sensei=$QA_WHEEL" \
+  --proof "code-sensei=$CODE_PROOF" \
+  --proof "manager-sensei=$MANAGER_PROOF" \
+  --proof "review-sensei=$REVIEW_PROOF" \
+  --proof "qa-sensei=$QA_PROOF" \
+  --rows "code-sensei=$CODE_ROWS" \
+  --rows "manager-sensei=$MANAGER_ROWS" \
+  --rows "review-sensei=$REVIEW_ROWS" \
+  --rows "qa-sensei=$QA_ROWS" \
+  --output-evidence "$EVIDENCE" \
+  --output-report "$REPORT" \
+  --output-matrix "$MATRIX_MD"
+```
+
+`evaluation.integration.compose` hashes each owner's original proof bytes
+without reserializing them, verifies that all four products share the same
+`repositories` and `candidate` pins for every scenario (failing closed with
+`cross_product_candidate_mismatch` if any candidate diverges), runs
+`evaluation.integration.evaluate`, surfaces every measured regression, and
+exits 0 only when the matrix is `eligible_for_offline_opt_in` with zero
+measured regressions.
